@@ -402,6 +402,7 @@ function satLayers(theme) {
 }
 
 // ---------- SAR 取像建議：疑似關閉 AIS 的船，下一顆 SAR 衛星過頂時該拍哪裡（seaeye/sar.py） ----------
+let S1 = null, S1_IMG = null; // dashboard/s1.json、s1_scene.png：Sentinel-1 實際影像的船舶偵測（只有 6/1 13:53）
 let SARD = null; // dashboard/sar.json：各船型組別的 (α, 半徑比例, 對照組比例)、每天的 SAR 可取像時段
 const SAR_COLOR = [251, 146, 60];
 const sarCache = new Map();
@@ -463,6 +464,71 @@ function sarLayers(theme) {
       updateTriggers: { getBackgroundColor: theme.key },
     }),
   ];
+}
+
+// ---------- 衛星通訊下傳：把警示壓成 Iridium SBD 短訊（satcom.js，與 seaeye/satcom.py 同格式） ----------
+// 外海沒有行動網路，警示要經衛星送到巡護船、救援船。展示時用 ntfy 手機推播代替衛星下傳。
+const NTFY_KEY = 'seaeye-ntfy';
+const SBD_TYPE = { deviation: '偏航', ais_gap: '疑似關閉AIS', loiter: '異常滯留' };
+
+function sbdRecord(a) {
+  const trip = D.trips.find((d) => d.m === a.m && d.t[0] <= a.ts && a.ts <= d.t[d.t.length - 1]);
+  const at = trip && positionAt(trip, a.ts);
+  const s = a.type === 'ais_gap' ? sarSuggestion(a) : null;
+  return {
+    type: a.type, mmsi: a.m, t: Math.round(t0ms / 1000) + a.td, lat: a.lat, lon: a.lon, high: a.sev === 'high',
+    risk: a.d?.risk ?? 0, cls: vinfo(a.m).key || 'unknown', sog: at ? at.sog ?? null : null, cog: at ? at.heading : null,
+    simulated: !!a.sim, receiver_outage: !!a.d?.receiver_outage,
+    sar: s ? { lat: s.center[1], lon: s.center[0], r_m: s.r, wait_min: s.wait, sat: s.key } : undefined,
+  };
+}
+
+function sbdText(a, r) {
+  const ll = (lat, lon, n) => `${Math.abs(lat).toFixed(n)}${lat >= 0 ? 'N' : 'S'} ${Math.abs(lon).toFixed(n)}${lon >= 0 ? 'E' : 'W'}`;
+  let out = `【海眼】${SBD_TYPE[a.type]}｜${r.high ? '高優先' : '一般'}｜風險 ${r.risk}${r.simulated ? '｜模擬情境' : ''}｜` +
+    `${vinfo(a.m).cls || '船舶'} ${vinfo(a.m).name ? vinfo(a.m).name + ' ' : ''}MMSI ${a.m}｜${clock(a.td)} UTC 位置 ${ll(r.lat, r.lon, 3)}`;
+  if (r.sog) out += ` 航速 ${r.sog.toFixed(1)} 節 航向 ${Math.round(r.cog)}°`;
+  const s = r.sar;
+  if (s) out += `｜建議 ${SARD.labels[s.sat].replace(/（.*）/, '')} ${clock(a.td + s.wait_min * 60)} UTC 過頂時拍 ${ll(s.lat, s.lon, 2)} 半徑 ${Math.round(s.r_m / 1000)} 公里`;
+  return out;
+}
+
+function sbdHtml(a) {
+  if (!window.SBD) return '';
+  const r = sbdRecord(a), bytes = SBD.encode([r]), hex = SBD.hex(bytes);
+  const topic = ntfyTopic();
+  return `<div class="a-sbd"><div>📡 衛星短訊 <b>${bytes.length} 位元組</b>（Iridium SBD 下行一則上限 270）` +
+    `｜JSON 要 ${new TextEncoder().encode(JSON.stringify(a)).length} 位元組</div>` +
+    `<code>${hex}</code><div class="sbd-row"><button class="sbd-push">推播到手機</button>` +
+    `<span class="sbd-topic">${topic ? `ntfy 主題：${esc(topic)}` : '第一次推播時設定 ntfy 主題'}</span></div></div>`;
+}
+
+function ntfyTopic() {
+  return new URLSearchParams(location.search).get('ntfy') || storeGet(NTFY_KEY) || '';
+}
+
+async function sbdPush(a, btn) {
+  let topic = ntfyTopic();
+  if (!topic) {
+    const suggest = 'seaeye-' + Math.random().toString(36).slice(2, 8);
+    topic = (prompt('ntfy 主題名稱（手機裝 ntfy App 後訂閱同一個名稱）', suggest) || '').trim();
+    if (!topic) return;
+    storeSet(NTFY_KEY, topic);
+  }
+  const r = sbdRecord(a), bytes = SBD.encode([r]);
+  btn.disabled = true;
+  btn.textContent = '傳送中…';
+  try {
+    const res = await fetch('https://ntfy.sh/', {
+      method: 'POST',
+      body: JSON.stringify({ topic, title: `海眼衛星短訊（${bytes.length} 位元組）`, message: sbdText(a, r) + '\n' + SBD.hex(bytes), tags: ['satellite'],
+        priority: r.high ? 4 : 3 }),
+    });
+    btn.textContent = res.ok ? '已推播 ✓' : `失敗（${res.status}）`;
+  } catch (e) {
+    btn.textContent = '失敗（離線？）';
+  }
+  setTimeout(() => { btn.disabled = false; btn.textContent = '推播到手機'; renderAlertList(true); }, 2500);
 }
 
 function coverageText() {
@@ -589,6 +655,70 @@ function zoneData() {
   return zoneCache;
 }
 
+// ---------- Sentinel-1 實際影像 ----------
+// 取像前後 S1_WINDOW 秒內顯示影像（陸地已遮掉）與偵測結果：綠框＝對上 AIS、灰框＝固定結構物、橘框＝無 AIS 候選、藍叉＝有 AIS 沒偵測到
+const S1_WINDOW = 20 * 60;
+const S1_COLOR = { ais: [34, 197, 94], static: [148, 163, 184], dark: [249, 115, 22] };
+
+function s1Rel() {
+  // 影像時刻換成目前這天的時間軸（秒）；不是同一天就不顯示
+  if (!S1 || !t0ms) return null;
+  const rel = S1.t - t0ms / 1000;
+  return rel >= 0 && rel <= 86400 * 1.05 ? rel : null;
+}
+
+function s1Visible(t) {
+  const rel = s1Rel();
+  return rel != null && !state.rescue && Math.abs(t - rel) <= S1_WINDOW;
+}
+
+function s1Layers(theme, t) {
+  if (!s1Visible(t)) return [];
+  if (!S1_IMG) { S1_IMG = 'loading'; const img = new Image(); img.onload = () => { S1_IMG = img; }; img.src = 's1_scene.png'; }
+  const b = S1.bbox, out = [];
+  if (S1_IMG instanceof HTMLImageElement)
+    out.push(new deck.BitmapLayer({ id: 's1-image', image: S1_IMG, bounds: [b[0], b[1], b[2], b[3]], opacity: 0.85 }));
+  out.push(new deck.PolygonLayer({
+    id: 's1-frame', data: [{ polygon: [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]] }], getPolygon: (d) => d.polygon,
+    filled: false, stroked: true, getLineColor: [250, 204, 21, 200], lineWidthMinPixels: 1.5, getDashArray: [6, 4],
+    dashJustified: true, ...(DASH_EXT ? { extensions: [DASH_EXT] } : {}),
+  }));
+  return out;
+}
+
+function s1MarkLayers(theme, t) {
+  if (!s1Visible(t)) return [];
+  const b = S1.bbox, time = S1.time_utc.slice(11, 16);
+  const lab = `Sentinel-1A 實際影像 ${time} UTC｜SAR 偵測 ${S1.detections}：對上 AIS ${S1.det_ais}、固定結構物 ${S1.det_static}、無 AIS ${S1.det_dark}`;
+  return [
+    new deck.ScatterplotLayer({
+      id: 's1-dets', data: S1.dets, getPosition: (d) => [d.lon, d.lat], getRadius: 11, radiusUnits: 'pixels',
+      filled: false, stroked: true, getLineColor: (d) => S1_COLOR[d.kind], lineWidthMinPixels: 2,
+    }),
+    new deck.TextLayer({
+      id: 's1-missed', data: S1.missed, getPosition: (d) => [d.lon, d.lat], getText: () => '×', getSize: 18,
+      getColor: [56, 189, 248], fontWeight: 700,
+    }),
+    new deck.TextLayer({
+      id: 's1-label', data: [{ pos: [b[0], b[3]] }], getPosition: (d) => d.pos, getText: () => lab,
+      getTextAnchor: 'start', getAlignmentBaseline: 'bottom', getPixelOffset: [0, -6], getSize: 13,
+      getColor: [250, 204, 21], fontFamily: CJK_FONT, fontWeight: 700, characterSet: 'auto',
+      background: true, getBackgroundColor: theme.labelBg, backgroundPadding: [6, 3],
+      updateTriggers: { getBackgroundColor: theme.key },
+    }),
+  ];
+}
+
+function jumpToS1() {
+  const rel = s1Rel();
+  if (rel == null) { toast('Sentinel-1 實際影像只有 2023-06-01 13:53 UTC 這一景'); return; }
+  stopTour(); stopRescue(); setPlaying(false); setTime(rel);
+  const b = S1.bbox;
+  const wide = window.innerWidth > 1000;
+  map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: wide ? { top: 110, bottom: 110, left: 30, right: 470 } : 30, duration: 1200 });
+  toast(`Sentinel-1A ${S1.time_utc.slice(11, 16)} UTC 實際影像：≥100 公尺的船 ${S1.by_size['≥100 公尺'].join('／')} 被 SAR 偵測到（S 鍵）`);
+}
+
 function layers() {
   const t = state.t;
   const tripData = state.showIdle ? trips.all : trips.moving;
@@ -657,6 +787,7 @@ function layers() {
 
   return [
     // 滯留偵測的指定海域（示範用的假設範圍），畫在最底層
+    ...s1Layers(theme, t),
     new deck.PolygonLayer({
       id: 'zones', data: zoneData(), getPolygon: (d) => d.polygon,
       getFillColor: [...COLOR.loiter, 28], getLineColor: [...COLOR.loiter, 200], lineWidthMinPixels: 1.5,
@@ -824,6 +955,7 @@ function layers() {
     }),
     ...satLayers(theme),
     ...sarLayers(theme),
+    ...s1MarkLayers(theme, t),
     new deck.PathLayer({
       id: 'rescue-routes', data: rescue.routes, getPath: (d) => d.path,
       getColor: (d) => [...d.color, 230], getWidth: 4, widthUnits: 'pixels', jointRounded: true, capRounded: true,
@@ -1277,11 +1409,14 @@ function renderAlertList(force) {
       `<div class="a-body"><b>${esc(vesselName(a.m))}</b> · ${esc(describe(a))}</div>` +
       (a.d?.risk_reasons?.length ? `<div class="a-risk">風險因素：${esc(a.d.risk_reasons.join('、'))}</div>` : '') +
       (a === state.selected && sarSuggestion(a) ? `<div class="a-sar">${esc(sarText(sarSuggestion(a)))}</div>` : '') +
+      (a === state.selected ? sbdHtml(a) : '') +
       (a === state.selected ? '<div class="a-review">' + Object.entries(REVIEW_LABEL).map(([k, label], n) =>
         `<button data-r="${k}" class="${reviews[reviewKey(a)] === k ? 'on' : ''}">${n + 1} ${label}</button>`).join('') + '</div>' : '');
     const mark = reviews[reviewKey(a)];
     if (mark) li.querySelector('.a-head span').insertAdjacentHTML('beforeend', `<span class="badge review ${mark}" title="人工檢視：${REVIEW_LABEL[mark]}">${REVIEW_MARK[mark]}</span>`);
     li.querySelectorAll('.a-review button').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); setReview(a, b.dataset.r); }));
+    li.querySelectorAll('.sbd-push').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); sbdPush(a, b); }));
+    li.querySelectorAll('.a-sbd').forEach((el) => (el.onclick = (e) => e.stopPropagation()));
     li.onclick = () => select(a);
     ol.appendChild(li);
   });
@@ -1780,7 +1915,8 @@ function recScenes() {
       caption: () => '船身上的圖案代表船型：貨櫃是貨輪、油桶是油輪、魚是漁船、醫療箱是救援船、警徽是執法船……桃紅色的救援船港內待命時也看得到，派遣時可以納入' },
     dev && { dur: 38, enter() { speed(60); select(dev); },
       caption: () => `【模擬情境】${tourCaptionText(dev)}` },
-    gap && { dur: 50, enter() { gapHeld = false; speed(300); select(gap); },
+    // 180 倍速：訊號消失後約 20 秒發出警示，旁白剛好念完前半段（旁白稿的時間點依這個速度抓）
+    gap && { dur: 50, enter() { gapHeld = false; speed(180); select(gap); },
       tick() {
         const s = sarSuggestion(gap);
         if (gapHeld || !s || state.t < gap.td + 300) return;
@@ -1816,11 +1952,12 @@ function recScenes() {
         const W = S.with_rescue;
         return W ? `再把港內待命的救援船納入派遣（出動航速假設 ${W.speed_kn} 節）：有待命救援船的情境，總抵達時間再少 ${W.total_saving_pct}%` : '';
       } },
-    { dur: 32, enter() { stopRescue(); panel(true); setPlaying(false); setTime(12 * 3600); fly(center, 8.3); },
+    { dur: 40, enter() { stopRescue(); panel(true); setPlaying(false); setTime(12 * 3600); fly(center, 8.3); },
       caption: (e) => e < 17
         ? (md ? `7 天實測（6/1～6/7）：融合預測比常速度外推準 ${pct(md.gain)}（95% 區間 ${pct(md.gain_ci[0])}～${pct(md.gain_ci[1])}），7 天每天都較好；` : '') +
           '時鐘下方可切換 6/1～6/7，線上展示：cuiminrui.github.io/seaeye-dashboard'
-        : '下一步：接上臺灣周邊海域的衛星 AIS 與 SAR 影像，支援海巡監控、漁業管理與海纜保護——資料欄位相同，程式不用改' },
+        : e < 32 ? '下一步：接上臺灣周邊海域的衛星 AIS 與 SAR 影像，支援海巡監控、漁業管理與海纜保護——資料欄位相同，程式不用改'
+        : '線上展示：cuiminrui.github.io/seaeye-dashboard（連結放在影片下方的說明欄，歡迎自己操作）' },
   ];
   return scenes.filter(Boolean);
 }
@@ -1963,6 +2100,7 @@ function bindControls() {
     else if (e.code === 'Escape') { stopRecording(); stopTour(); stopRescue(); state.selected = null; setFocus(null); updateUrl(); }
     else if (e.code === 'KeyR') (state.rescue ? stopRescue() : startRescue());
     else if (e.code === 'KeyV') (rec.on ? stopRecording() : startRecording());
+    else if (e.code === 'KeyS' && S1) jumpToS1();
     else if (state.selected && ['Digit1', 'Digit2', 'Digit3'].includes(e.code))
       setReview(state.selected, ['yes', 'no', 'unsure'][Number(e.code.slice(-1)) - 1]);
   });
@@ -2034,6 +2172,7 @@ async function main() {
   }
   SAT = await fetch('satellite.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
   SARD = await fetch('sar.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  S1 = await fetch('s1.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
   t0ms = Date.parse(D.meta.t0);
   D.trips.forEach(decodeTrip);
   Object.values(D.preds || {}).forEach(decodeTimes);

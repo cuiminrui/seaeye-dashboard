@@ -301,6 +301,15 @@ body.recording.rec-panel #panel { display: block; }
 .a-sar { margin-top: 6px; padding: 6px 8px; border-radius: 6px; font-size: 12px; line-height: 1.5;
   background: rgba(251, 146, 60, 0.14); border-left: 3px solid #fb923c; }
 
+.a-sbd { margin-top: 6px; padding: 6px 8px; border-radius: 6px; font-size: 12px; line-height: 1.5;
+  background: rgba(56, 189, 248, 0.12); border-left: 3px solid #38bdf8; }
+.a-sbd code { display: block; margin: 4px 0; font-size: 11px; word-break: break-all; opacity: 0.85;
+  font-family: ui-monospace, Consolas, monospace; }
+.sbd-row { display: flex; align-items: center; gap: 8px; }
+.sbd-push { font: inherit; font-size: 12px; padding: 2px 10px; border-radius: 6px; cursor: pointer;
+  border: 1px solid #38bdf8; background: transparent; color: inherit; }
+.sbd-topic { opacity: 0.7; font-size: 11px; }
+
 /* ---------- 四個框右上角的收合按鈕（電腦版；收合狀態記在瀏覽器裡） ---------- */
 .collapse-btn {
   position: absolute; top: -9px; right: -9px; z-index: 3; width: 22px; height: 22px; padding: 0;
