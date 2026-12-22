@@ -298,7 +298,7 @@ function pastPredictions(trip, t) {
 // 過頂時段用 satellite.json 裡 ORBCOMM OG2 的真實軌道（seaeye/orbits.py）；沒有時退回「平均每小時過頂、
 // 間隔 ±30%、每次 10 分鐘」的假設。每次過頂每艘船有 80% 機率被收到一筆。只是示意，畫面上的預測仍是岸基資料算的
 const SAT_REVISIT_S = 3600, SAT_PASS_S = 600, SAT_P = 0.8, SAT_WINDOW_S = 5 * 3600;
-let SAT = null; // dashboard/satellite.json：7 天衛星模擬的結果
+let SAT = null; // dashboard/satellite.json：多日衛星模擬的結果
 
 function satRandom(seed) {
   // mulberry32：固定種子的亂數，每次錄影抽到的過頂時刻都一樣
@@ -1912,9 +1912,10 @@ function recScenes() {
         if (e < 25) return `換成衛星 AIS（${who}、每次 80% 收到）：同一段航程只剩 ${sat.view.got.length} 筆（黃點）` +
           (sat.view.miss.length ? `，還有 ${sat.view.miss.length} 次過頂漏收` : '') + '——兩次過頂之間船在哪裡，要靠預測補上';
         const real = SAT.real_orbits || [];
-        if (real.length) return `依 3 個衛星 AIS 星系的真實軌道模擬 7 天：${real.map((s) => `${s.label.replace(/（.*）/, '')} ${s.n_sats} 顆`).join('、')}，` +
+        const nd = SAT.days ? Math.round((Date.parse(SAT.days[1]) - Date.parse(SAT.days[0])) / 864e5) + 1 : 7;
+        if (real.length) return `依 3 個衛星 AIS 星系的真實軌道模擬 ${nd} 天：${real.map((s) => `${s.label.replace(/（.*）/, '')} ${s.n_sats} 顆`).join('、')}，` +
           `收到 ${real.map((s) => pct(s.observed_share)).join('／')} 的回報，融合仍比直線外推準 ${real.map((s) => pct(s.gain)).join('／')}`;
-        return `7 天模擬：每 ${sats.map((s) => s.revisit_min).join('／')} 分鐘過頂、只收到 ${sats.map((s) => pct(s.observed_share)).join('／')} 的回報，` +
+        return `${nd} 天模擬：每 ${sats.map((s) => s.revisit_min).join('／')} 分鐘過頂、只收到 ${sats.map((s) => pct(s.observed_share)).join('／')} 的回報，` +
           `融合仍比直線外推準 ${sats.map((s) => pct(s.gain)).join('／')}；訊號中斷改成連續漏掉 ${SAT.gap_passes} 次過頂才警示` +
           (s60 ? `（60 分鐘過頂即 ${s60.gap_alert_h} 小時）` : '');
       } },
@@ -1969,7 +1970,8 @@ function recScenes() {
       } },
     { dur: 40, enter() { stopRescue(); panel(true); setPlaying(false); setTime(12 * 3600); fly(center, 8.3); },
       caption: (e) => e < 17
-        ? (md ? `7 天實測（6/1～6/7）：融合預測比常速度外推準 ${pct(md.gain)}（95% 區間 ${pct(md.gain_ci[0])}～${pct(md.gain_ci[1])}），7 天每天都較好；` : '') +
+        ? (md ? `${md.n_days} 天實測（${md.days[0].slice(5).replace('-', '/')}～${md.days[1].slice(5).replace('-', '/')}）：融合預測比常速度外推準 ${pct(md.gain)}` +
+            `（95% 區間 ${pct(md.gain_ci[0])}～${pct(md.gain_ci[1])}），${md.days_improved === md.n_days ? `${md.n_days} 天每天都較好` : `${md.days_improved}/${md.n_days} 天較好`}；` : '') +
           '時鐘下方可切換 6/1～6/7，線上展示：cuiminrui.github.io/seaeye-dashboard'
         : e < 32 ? '下一步：接上臺灣周邊海域的衛星 AIS 與 SAR 影像，支援海巡監控、漁業管理與海纜保護——資料欄位相同，程式不用改'
         : '線上展示：cuiminrui.github.io/seaeye-dashboard（連結放在影片下方的說明欄，歡迎自己操作）' },
