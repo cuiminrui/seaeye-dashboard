@@ -669,8 +669,10 @@ function s1Rel() {
 
 function s1Visible(t) {
   const rel = s1Rel();
-  return rel != null && !state.rescue && Math.abs(t - rel) <= S1_WINDOW;
+  return rel != null && !state.rescue && !s1Hidden && Math.abs(t - rel) <= S1_WINDOW;
 }
+
+let s1Hidden = false, s1Prev = null; // 再按一次 S：關掉影像並回到按 S 之前的畫面
 
 function s1Layers(theme, t) {
   if (!s1Visible(t)) return [];
@@ -712,11 +714,24 @@ function s1MarkLayers(theme, t) {
 function jumpToS1() {
   const rel = s1Rel();
   if (rel == null) { toast('Sentinel-1 實際影像只有 2023-06-01 13:53 UTC 這一景'); return; }
+  if (s1Visible(state.t)) {
+    // 正在看影像：關掉，回到按 S 之前的時間與視角
+    s1Hidden = true;
+    if (s1Prev?.legendOpen) document.querySelector('[data-box=legend]').click(); // 圖例照原樣展開回來
+    if (s1Prev) { setTime(s1Prev.t); map.flyTo({ center: s1Prev.center, zoom: s1Prev.zoom, duration: 1000 }); }
+    s1Prev = null;
+    toast('已關閉 Sentinel-1 影像（再按 S 開啟）');
+    return;
+  }
+  s1Hidden = false;
+  const legendOpen = !document.body.classList.contains('col-legend');
+  s1Prev = { t: state.t, center: map.getCenter().toArray(), zoom: map.getZoom(), legendOpen };
+  if (legendOpen) document.querySelector('[data-box=legend]').click(); // 圖例會蓋住影像，先收起
   stopTour(); stopRescue(); setPlaying(false); setTime(rel);
+  // 放大到影像剛好填滿可視範圍（地圖本身已扣掉面板與上下列，這裡只留一點邊）
   const b = S1.bbox;
-  const wide = window.innerWidth > 1000;
-  map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: wide ? { top: 110, bottom: 110, left: 30, right: 470 } : 30, duration: 1200 });
-  toast(`Sentinel-1A ${S1.time_utc.slice(11, 16)} UTC 實際影像：≥100 公尺的船 ${S1.by_size['≥100 公尺'].join('／')} 被 SAR 偵測到（S 鍵）`);
+  map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 8, duration: 1200 });
+  toast(`Sentinel-1A ${S1.time_utc.slice(11, 16)} UTC 實際影像：≥100 公尺的船 ${S1.by_size['≥100 公尺'].join('／')} 被 SAR 偵測到（再按 S 關閉）`);
 }
 
 function layers() {
