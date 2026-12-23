@@ -2347,6 +2347,8 @@ async function main() {
   refresh();
   bindControls();
   setupAreaSwitch();
+  // 資料來源那行貼在標題列下方（標題列在筆電寬度會排成兩行）
+  new ResizeObserver(() => { $('source').style.top = `${Math.round($('topbar').getBoundingClientRect().bottom + 8)}px`; }).observe($('topbar'));
   setTime(0);
   $('loading').remove();
   // 網址有指定事件或船就直接開；第一次來的人才顯示歡迎畫面

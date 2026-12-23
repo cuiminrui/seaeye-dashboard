@@ -50,14 +50,16 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
   display: flex; align-items: center; gap: 14px;
   padding: 12px 20px;
 }
-.brand { display: flex; align-items: baseline; gap: 14px; min-width: 0; flex: 1 1 auto; }
-.logo { font-size: 28px; font-weight: 700; letter-spacing: 4px; color: var(--accent); white-space: nowrap; }
-.sub { font-size: 15px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 品牌字不讓位（min-width:auto＝至少 logo 寬）；按鈕太多時由右側按鈕列換行 */
+.brand { display: flex; align-items: center; gap: 14px; flex: 1 1 auto; }
+.logo { flex: none; font-size: 28px; font-weight: 700; letter-spacing: 4px; color: var(--accent); white-space: nowrap; display: inline-flex; align-items: center; }
+.logo-mark { width: 38px; height: 38px; margin-right: 8px; flex: none; }
+.sub { min-width: 0; font-size: 15px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .clock { text-align: right; font-variant-numeric: tabular-nums; flex: none; }
 #clock-time { font-size: 26px; font-weight: 600; white-space: nowrap; }
 #clock-date { font-size: 12px; color: var(--muted); }
 #day-select { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: 1px 4px; cursor: pointer; }
-.top-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.top-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; flex: 0 1 auto; min-width: 0; }
 #area-switch { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 #area-switch.hidden { display: none; }
 #area-switch button { font: inherit; font-size: 13px; color: var(--muted); background: var(--raised); border: 0; padding: 5px 10px; cursor: pointer; white-space: nowrap; }
@@ -289,6 +291,24 @@ body.clean #caption { bottom: 32px; }
   position: absolute; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center;
   background: var(--bg); font-size: 18px; color: var(--muted);
 }
+/* 載入畫面的 logo：雷達掃描、瞳孔發亮、反光與星星閃爍、衛星沿軌道繞行 */
+.logo-anim { width: 168px; height: 168px; overflow: visible; filter: drop-shadow(0 0 18px rgba(45, 212, 191, 0.25)); }
+.logo-anim .se-sweep { transform-origin: 60px 60px; animation: se-spin 2.4s linear infinite; }
+.logo-anim .se-pupil { transform-origin: 60px 60px; animation: se-pulse 1.6s ease-in-out infinite; }
+.logo-anim .se-gleam { animation: se-blink 1.6s ease-in-out infinite; }
+.logo-anim .se-star { transform-box: fill-box; transform-origin: center; animation: se-twinkle 1.8s ease-in-out infinite; }
+.logo-anim .se-star.s2 { animation-delay: 0.6s; }
+.logo-anim .se-star.s3 { animation-delay: 1.2s; }
+.logo-anim .se-orbit { animation: se-dash 8s linear infinite; }
+@keyframes se-spin { to { transform: rotate(360deg); } }
+@keyframes se-pulse { 0%, 100% { transform: scale(1); filter: none; } 50% { transform: scale(1.18); filter: drop-shadow(0 0 6px #2dd4bf); } }
+@keyframes se-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.2; } }
+@keyframes se-twinkle { 0%, 100% { opacity: 0.15; transform: scale(0.5) rotate(0deg); } 50% { opacity: 1; transform: scale(1.25) rotate(45deg); } }
+@keyframes se-dash { to { stroke-dashoffset: -64; } }
+@media (prefers-reduced-motion: reduce) { .logo-anim * { animation: none !important; } }
+.load-name { margin-top: 10px; font-size: 30px; font-weight: 700; letter-spacing: 6px; color: var(--accent); }
+.load-name span { margin-left: 10px; font-size: 16px; font-weight: 500; letter-spacing: 2px; color: var(--muted); }
+#loading-text { margin-top: 18px; font-size: 15px; font-variant-numeric: tabular-nums; }
 .lbar { width: 260px; height: 6px; margin-top: 14px; background: var(--raised); border-radius: 3px; overflow: hidden; }
 #loading-bar { display: block; height: 100%; width: 0; background: var(--accent); }
 #loading-bar.indeterminate { width: 40% !important; animation: slide 1.2s ease-in-out infinite; }
@@ -340,11 +360,21 @@ body.recording.rec-panel #panel { display: block; }
   body.col-controls:not(.recording) #hint { display: none; }
 }
 
+/* ---------- 中等寬度（筆電）：標題列排兩行，第二行是搜尋與按鈕 ---------- */
+@media (min-width: 901px) and (max-width: 1599px) {
+  #topbar { flex-wrap: wrap; row-gap: 8px; }
+  .brand { flex: 1 1 0; min-width: 0; }
+  .top-actions { order: 3; width: 100%; flex-wrap: nowrap; justify-content: flex-start; }
+  .search-wrap { flex: 1 1 auto; min-width: 110px; }
+  #search { width: 100%; box-sizing: border-box; }
+}
+
 /* ---------- 手機與窄螢幕：地圖為主，數據面板改成可收合的抽屜 ---------- */
 @media (max-width: 900px) {
   :root { --panel-w: 0px; }
   #topbar { top: 8px; left: 8px; right: 8px; padding: 8px 10px; flex-wrap: wrap; gap: 6px 10px; }
   .logo { font-size: 20px; letter-spacing: 2px; }
+  .logo-mark { width: 28px; height: 28px; margin-right: 6px; }
   .sub, #hint, #legend, #source, .collapse-btn { display: none; }
   #clock-time { font-size: 17px; }
   .top-actions { order: 3; width: 100%; }

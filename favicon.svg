@@ -1,5 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- 海眼圖示（logo.svg 的簡化版：小尺寸只留眼睛、雷達虹膜、海浪與衛星） -->
   <rect width="64" height="64" rx="14" fill="#0f172a"/>
-  <path d="M32 7c6 7 9 13 9 19v21q0 5-5 5h-8q-5 0-5-5V26c0-6 3-12 9-19z" fill="#2dd4bf"/>
-  <path d="M7 55q6.25-5 12.5 0t12.5 0 12.5 0 12.5 0" fill="none" stroke="#38bdf8" stroke-width="4" stroke-linecap="round"/>
+  <path d="M6 30 Q32 6 58 30 Q32 54 6 30 Z" fill="none" stroke="#2dd4bf" stroke-width="4" stroke-linejoin="round"/>
+  <circle cx="32" cy="30" r="10" fill="none" stroke="#38bdf8" stroke-width="3"/>
+  <circle cx="32" cy="30" r="4.5" fill="#2dd4bf"/>
+  <circle cx="35.5" cy="26.5" r="1.6" fill="#fff"/>
+  <path d="M15 53 q4.25-4 8.5 0 t8.5 0 t8.5 0 t8.5 0" fill="none" stroke="#38bdf8" stroke-width="3.5" stroke-linecap="round"/>
+  <rect x="49" y="7" width="7" height="7" rx="1.5" fill="#e2e8f0" transform="rotate(-22 52.5 10.5)"/>
 </svg>
