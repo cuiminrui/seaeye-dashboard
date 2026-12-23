@@ -409,7 +409,7 @@ const sarCache = new Map();
 
 function sarSuggestion(a) {
   // 警示發出（a.td）之後的第一次 SAR 可取像時段；圓心 = 最後位置 + α × 直線外推位移，半徑 = 比例 × 航程
-  if (!SARD || !a || a.type !== 'ais_gap') return null;
+  if (!SARD || !a || a.type !== 'ais_gap' || a.area) return null; // 取像時段是從南加州範圍中心算的
   if (sarCache.has(a)) return sarCache.get(a);
   let res = null;
   const trip = D.trips.find((d) => d.m === a.m && d.t[0] <= a.ts && a.ts <= d.t[d.t.length - 1]);
@@ -476,8 +476,8 @@ function sbdRecord(a) {
   const at = trip && positionAt(trip, a.ts);
   const s = a.type === 'ais_gap' ? sarSuggestion(a) : null;
   return {
-    type: a.type, mmsi: a.m, t: Math.round(t0ms / 1000) + a.td, lat: a.lat, lon: a.lon, high: a.sev === 'high',
-    risk: a.d?.risk ?? 0, cls: vinfo(a.m).key || 'unknown', sog: at ? at.sog ?? null : null, cog: at ? at.heading : null,
+    type: a.type, mmsi: a.m, t: Math.round(t0ms / 1000) + a.td, lat: a.lat, lon: a.lon, high: sevAt(a) === 'high',
+    risk: riskAt(a).risk ?? 0, cls: vinfo(a.m).key || 'unknown', sog: at ? at.sog ?? null : null, cog: at ? at.heading : null,
     simulated: !!a.sim, receiver_outage: !!a.d?.receiver_outage,
     sar: s ? { lat: s.center[1], lon: s.center[0], r_m: s.r, wait_min: s.wait, sat: s.key } : undefined,
   };
@@ -558,16 +558,29 @@ async function loadVessel(mmsi) {
   if (!D.preds[String(mmsi)]) { vesselCache.set(mmsi, null); return; }
   vesselCache.set(mmsi, 'loading');
   try {
-    const r = await fetch(`${DAY_BASE}vessels/${mmsi}.json`, { cache: 'no-cache' }); // 有更新才重新下載
+    const base = VESSEL_BASE.get(String(mmsi)) ?? DAY_BASE;
+    const r = await fetch(`${base}vessels/${mmsi}.json`, { cache: 'no-cache' }); // 有更新才重新下載
     vesselCache.set(mmsi, r.ok ? decodeTimes(await r.json()) : null); // 停泊船沒有預測檔
   } catch {
     vesselCache.set(mmsi, null);
   }
 }
 
+// 當下的優先度：偏航可能稍後才升級為高優先（a.esc），重播時在升級時刻之前顯示一般
+function sevAt(a, t = state.t) {
+  return a.esc != null && t < a.esc ? 'medium' : a.sev;
+}
+
+// 當下的風險分數與理由：升級前用第一次判定時的分數
+function riskAt(a, t = state.t) {
+  const pre = a.esc != null && t < a.esc && a.d?.risk_before_esc != null;
+  return pre ? { risk: a.d.risk_before_esc, reasons: a.d.risk_reasons_before_esc || [] }
+    : { risk: a.d?.risk, reasons: a.d?.risk_reasons || [] };
+}
+
 function visibleAlerts() {
   return alerts.filter((a) => state.types.has(a.type) && (!state.simOnly || a.sim) &&
-    (!state.highOnly || a.sev === 'high' || a.sim));
+    (!state.highOnly || sevAt(a) === 'high' || a.sim));
 }
 
 function gapsAt(t) {
@@ -633,7 +646,7 @@ let seaMaskCache = null;
 function seaMask() {
   // 一個大外框（資料範圍再往外 3 度），陸地外環當成洞
   if (!seaMaskCache) {
-    const [x0, y0, x1, y1] = D.meta.bounds, m = 3;
+    const [x0, y0, x1, y1] = D.meta.maskBounds || D.meta.bounds, m = 3;
     const outer = [[x0 - m, y0 - m], [x1 + m, y0 - m], [x1 + m, y1 + m], [x0 - m, y1 + m], [x0 - m, y0 - m]];
     // 重複的洞會讓三角化失敗、整片遮罩失效（舊版匯出的資料可能有重複的小島）
     const seen = new Set();
@@ -1023,8 +1036,9 @@ function alongPath(path, frac) {
   return path[path.length - 1];
 }
 
-// 「也派待命救援船」用另一個展示情境（附近有待命救援船的時間與海域），其餘兩種模式用同一個
+// 「也派待命救援船」「最晚抵達最短」各用另一個展示情境（時間與海域可能不同），其餘兩種模式用同一個
 function rescueScene(mode) {
+  if (mode === 'bottleneck' && D.rescue?.showcase_bottleneck) return D.rescue.showcase_bottleneck;
   return mode === 'standby' ? D.rescue?.showcase_rescue : D.rescue?.showcase;
 }
 
@@ -1112,6 +1126,7 @@ function renderRescueCard() {
   html += '<div class="r-modes">' +
     `<button data-m="hungarian" class="${m === 'hungarian' ? 'on' : ''}">最佳指派（Hungarian）</button>` +
     `<button data-m="greedy" class="${m === 'greedy' ? 'on' : ''}">最近的船先去</button>` +
+    (D.rescue.showcase_bottleneck || R.bottleneck ? `<button data-m="bottleneck" class="${m === 'bottleneck' ? 'on' : ''}">最晚抵達最短</button>` : '') +
     (D.rescue.showcase_rescue ? `<button data-m="standby" class="${m === 'standby' ? 'on' : ''}">也派待命救援船</button>` : '') +
     '</div>';
   html += '<table class="f-weights"><tr><th>求救點</th><th>派遣船</th><th>航程</th><th>抵達</th></tr>' +
@@ -1129,6 +1144,15 @@ function renderRescueCard() {
     html += `<p class="note">救援船不論當下航速都可出動，出動航速假設為 ${W.speed_kn} 節（實際依船而異）；兩者都用最佳指派。` +
       `全天有 ${W.scenarios} 個情境附近有待命救援船，平均總抵達時間 ${W.total_min_without} → ${W.total_min} 分` +
       `（少 ${W.total_saving_pct}%），${Math.round(W.rescue_assignment_share * 100)}% 的派遣由救援船擔任。</p>`;
+  } else if (m === 'bottleneck') {
+    const B = S.bottleneck, same = Math.abs(cur.max_min - h.max_min) < 0.05;
+    html += '<div class="r-compare">' +
+      `<div>最晚抵達：<b>${Math.round(cur.max_min)}</b> 分（總時間最短的指派 ${Math.round(h.max_min)} 分，最近的船先去 ${Math.round(g.max_min)} 分）</div>` +
+      `<div>總抵達時間：<b>${Math.round(cur.total_min)}</b> 分（總時間最短的指派 ${Math.round(h.total_min)} 分）</div></div>`;
+    html += '<p class="note">瓶頸指派：先讓最後一艘到的船越早越好，同樣條件下再取總時間最短，' +
+      '適合「每一個求救點都不能等太久」的情況。' + (same ? '這個情境兩種指派的最晚抵達相同。' : '') +
+      (B ? `全天 ${S.scenarios} 個情境平均最晚抵達 ${B.max_min_hungarian} → ${B.max_min} 分（少 ${B.max_saving_vs_hungarian_pct}%），` +
+        `總抵達時間多 ${B.total_cost_vs_hungarian_pct}%。` : '') + '</p>';
   } else {
     html += '<div class="r-compare">' +
       `<div>總抵達時間：最佳指派 <b>${Math.round(h.total_min)}</b> 分，最近的船先去 <b>${Math.round(g.total_min)}</b> 分` +
@@ -1327,7 +1351,7 @@ function renderFilters() {
   s.onclick = () => { state.simOnly = !state.simOnly; refresh(); };
   box.appendChild(s);
   // 一般警示（港區外的客船、其他船型、接收站斷訊等）預設收起來，需要時再展開
-  const nNormal = alerts.filter((a) => a.sev !== 'high' && !a.sim && state.types.has(a.type)).length;
+  const nNormal = alerts.filter((a) => sevAt(a) !== 'high' && !a.sim && state.types.has(a.type)).length;
   if (nNormal) {
     const h = document.createElement('button');
     h.className = 'chip' + (state.highOnly ? '' : ' on');
@@ -1399,10 +1423,11 @@ function riskLevel(score) {
 function renderAlertList(force) {
   const t = state.t;
   const shown = visibleAlerts().filter((a) => a.td <= t).reverse();
-  if (state.byRisk) shown.sort((a, b) => (b.d?.risk ?? 0) - (a.d?.risk ?? 0) || b.td - a.td);
+  if (state.byRisk) shown.sort((a, b) => (riskAt(b).risk ?? 0) - (riskAt(a).risk ?? 0) || b.td - a.td);
   // 訊號中斷的卡片內容會隨時間變化（持續中 → 已恢復），每分鐘重畫一次
   const key = shown.length + '|' + state.byRisk + '|' + (state.selected ? state.selected.td + state.selected.m : '') +
-    '|' + Math.floor(t / 60) * shown.some((a) => a.type === 'ais_gap' && t < a.te + 60);
+    '|' + Math.floor(t / 60) * shown.some((a) => a.type === 'ais_gap' && t < a.te + 60) +
+    '|' + alerts.filter((a) => a.esc != null && a.esc <= t).length;
   if (!force && key === listKey) return;
   const prevCount = Number(listKey.split('|')[0] || 0);
   listKey = key;
@@ -1412,17 +1437,19 @@ function renderAlertList(force) {
   shown.forEach((a, i) => {
     const li = document.createElement('li');
     li.style.setProperty('--c', `rgb(${COLOR[a.type]})`);
-    li.classList.add(a.sev === 'high' ? 'high' : 'normal');
+    li.classList.add(sevAt(a) === 'high' ? 'high' : 'normal');
     if (a === state.selected) li.classList.add('selected');
     if (!force && i < shown.length - prevCount) li.classList.add('fresh');
     li.innerHTML =
       `<div class="a-head"><span>${TYPE_LABEL[a.type]}` +
+      (a.area ? `<span class="badge area">${AREA_SHORT[a.area] || a.area}</span>` : '') +
       (a.sim ? '<span class="badge sim">模擬情境</span>' : '') +
-      (a.sev === 'high' ? '<span class="badge high">高優先</span>' : '<span class="badge normal">一般</span>') +
-      `</span><span class="a-time">${a.d?.risk != null ? `<span class="risk ${riskLevel(a.d.risk)}">風險 ${a.d.risk}</span>` : ''}` +
+      (sevAt(a) === 'high' ? '<span class="badge high">高優先</span>' : '<span class="badge normal">一般</span>') +
+      `</span><span class="a-time">${riskAt(a).risk != null ? `<span class="risk ${riskLevel(riskAt(a).risk)}">風險 ${riskAt(a).risk}</span>` : ''}` +
       `${clock(a.td)}</span></div>` +
-      `<div class="a-body"><b>${esc(vesselName(a.m))}</b> · ${esc(describe(a))}</div>` +
-      (a.d?.risk_reasons?.length ? `<div class="a-risk">風險因素：${esc(a.d.risk_reasons.join('、'))}</div>` : '') +
+      `<div class="a-body"><b>${esc(vesselName(a.m))}</b> · ${esc(describe(a))}` +
+      (a.esc != null && state.t >= a.esc ? `（${clock(a.esc)} 升級為高優先：明顯減速或掉頭）` : '') + '</div>' +
+      (riskAt(a).reasons.length ? `<div class="a-risk">風險因素：${esc(riskAt(a).reasons.join('、'))}</div>` : '') +
       (a === state.selected && sarSuggestion(a) ? `<div class="a-sar">${esc(sarText(sarSuggestion(a)))}</div>` : '') +
       (a === state.selected ? sbdHtml(a) : '') +
       (a === state.selected ? '<div class="a-review">' + Object.entries(REVIEW_LABEL).map(([k, label], n) =>
@@ -1623,13 +1650,15 @@ function goVessel(m) {
 function simList() {
   // 分享連結的事件編號：注入的模擬事件在前（依判定時間），示範海域的滯留排在後面，
   // 這樣加入示範海域之前分享出去的 ?event=N 仍指向同一則事件
-  const sim = alerts.filter((a) => a.sim);
-  return [...sim.filter((a) => a.type !== 'loiter'), ...sim.filter((a) => a.type === 'loiter')];
+  const sim = alerts.filter((a) => a.sim && !a.area);
+  return [...sim.filter((a) => a.type !== 'loiter'), ...sim.filter((a) => a.type === 'loiter'),
+    ...alerts.filter((a) => a.sim && a.area)]; // 第二個海域的事件排最後，原本分享的 ?event=N 不變
 }
 
 function linkParams() {
   const p = new URLSearchParams(), s = state.selected;
   if (DAYS && CURRENT_DAY !== DAYS.default) p.set('day', CURRENT_DAY); // 分享的連結停在同一天
+  if (state.area && state.area !== 'socal' && !state.focus && !s) p.set('area', state.area);
   if (state.rescue) p.set('rescue', '1');
   else if (s && s.sim) p.set('event', simList().indexOf(s) + 1);
   else if (state.focus) { p.set('mmsi', state.focus); p.set('t', clock(state.t)); }
@@ -1664,6 +1693,11 @@ function applyUrl() {
     return true;
   };
   if (p.get('record')) { startRecording(); return true; }
+  if (AREA_VIEW[p.get('area')] || (p.get('area') === 'both' && Object.keys(AREA_VIEW).length > 1)) {
+    flyArea(p.get('area'), true);
+    applyTime();
+    return true;
+  }
   if (p.get('rescue') && D.rescue?.showcase) { startRescue('hungarian', true); return true; }
   const ev = Number(p.get('event'));
   if (ev && simList()[ev - 1]) {
@@ -1992,6 +2026,7 @@ function stopSelected() {
 
 function startRecording() {
   if (DAYS && CURRENT_DAY !== DAYS.default) { location.search = '?record=1'; return; } // 腳本用 6/1 的事件
+  if (Object.keys(AREA_VIEW).length > 1) { location.search = '?record=1'; return; } // 錄影只用南加州（重新載入、不合併墨西哥灣）
   stopTour();
   stopRescue();
   closeWelcome(false);
@@ -2127,6 +2162,72 @@ function bindControls() {
 // days.json 列出有哪些日期與各自的資料位置（6/1 在根目錄，其餘在 days/<日期>/）；沒有這個檔就只有一天
 let DAYS = null, CURRENT_DAY = null, DAY_BASE = '';
 
+// ---------- 第二個海域 ----------
+// 德州墨西哥灣（休士頓／加爾維斯敦外海）6/1，和南加州疊在同一張地圖、同一條時間軸上；只有這一天有資料。
+// 用同一套程式與參數（只在南加州調過）產生，見 README「第二個海域」。錄影模式只用南加州。
+const EXTRA_AREAS = [{ key: 'gulf', name: '德州墨西哥灣', day: '2023-06-01', path: 'areas/gulf/' }];
+const AREA_VIEW = {}; // key → { name, bounds, source }
+const AREA_SHORT = { socal: '南加州', gulf: '德州' };
+const VESSEL_BASE = new Map(); // 第二個海域的船：單船預測檔放在那個海域的資料夾
+
+async function mergeAreas() {
+  // 誤差面板的數字依目前看的海域切換（兩地時顯示南加州）
+  const stats = (d) => ({ metrics: d.metrics, multiday: d.meta.multiday, coverage90: d.meta.coverage90 });
+  AREA_VIEW.socal = { name: '南加州', bounds: D.meta.bounds, source: D.meta.source, ...stats(D) };
+  if (new URLSearchParams(location.search).get('record')) return;
+  for (const A of EXTRA_AREAS.filter((a) => a.day === D.meta.t0.slice(0, 10))) {
+    let G;
+    try {
+      const r = await fetch(`${A.path}data.json`, { cache: 'no-cache' });
+      if (!r.ok) continue;
+      G = await r.json();
+    } catch { continue; }
+    if (G.meta.t0 !== D.meta.t0) continue; // 時間軸要相同才能疊在一起
+    AREA_VIEW[A.key] = { name: A.name, bounds: G.meta.bounds, source: G.meta.source, ...stats(G) };
+    Object.assign(D.vessels, G.vessels);
+    Object.assign(D.preds, G.preds);
+    for (const m of Object.keys(G.preds)) VESSEL_BASE.set(m, A.path);
+    for (const d of G.trips) { d.area = A.key; D.trips.push(d); }
+    for (const a of G.alerts) a.area = A.key;
+    // 警示列表依判定時間排序（穩定排序：南加州原本的順序不變）
+    D.alerts = [...D.alerts, ...G.alerts].sort((a, b) => a.td - b.td);
+    D.gaps = [...(D.gaps || []), ...(G.gaps || []).map((g) => ({ ...g, area: A.key }))];
+    D.meta.duration = Math.max(D.meta.duration, G.meta.duration);
+    const b = D.meta.maskBounds || D.meta.bounds, g = G.meta.bounds;
+    D.meta.maskBounds = [Math.min(b[0], g[0]), Math.min(b[1], g[1]), Math.max(b[2], g[2]), Math.max(b[3], g[3])];
+  }
+}
+
+function areaBounds(k) {
+  if (k !== 'both') return AREA_VIEW[k].bounds;
+  const bs = Object.values(AREA_VIEW).map((v) => v.bounds);
+  return [Math.min(...bs.map((b) => b[0])), Math.min(...bs.map((b) => b[1])),
+    Math.max(...bs.map((b) => b[2])), Math.max(...bs.map((b) => b[3]))];
+}
+
+function flyArea(k, instant) {
+  const b = areaBounds(k);
+  map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 20, duration: instant ? 0 : 2500 }); // 地圖本身已扣掉面板的 padding
+  const v = AREA_VIEW[k === 'both' ? 'socal' : k];
+  Object.assign(D, { metrics: v.metrics });
+  Object.assign(D.meta, { multiday: v.multiday, coverage90: v.coverage90 });
+  renderMetrics();
+  $('legend-cov').textContent = coverageText();
+  if (Object.keys(AREA_VIEW).length > 1) $('metrics-note').textContent = `【${v.name}】` + $('metrics-note').textContent;
+  document.querySelectorAll('#area-switch button').forEach((el) => el.classList.toggle('on', el.dataset.area === k));
+  $('source').textContent = '資料：' + (k === 'both'
+    ? Object.values(AREA_VIEW).map((v) => v.source).join('；') : AREA_VIEW[k].source);
+  state.area = k;
+  updateUrl();
+}
+
+function setupAreaSwitch() {
+  if (Object.keys(AREA_VIEW).length < 2) return;
+  $('area-switch').classList.remove('hidden');
+  $('area-switch').onclick = (e) => { const k = e.target.dataset?.area; if (k) flyArea(k); };
+  document.querySelector('#area-switch [data-area="socal"]').classList.add('on');
+}
+
 // 匯出時航跡座標與時間用差值編碼（見 dashboard_export._delta_coords），載入後還原成一般陣列
 function decodeTimes(o) {
   if (!o.dt) return o;
@@ -2187,6 +2288,7 @@ async function main() {
     $('loading-text').textContent = '讀不到 data.json：請先執行 python -m seaeye dashboard，並用 http 伺服器開啟此頁';
     return;
   }
+  await mergeAreas();
   SAT = await fetch('satellite.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
   SARD = await fetch('sar.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
   S1 = await fetch('s1.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
@@ -2244,6 +2346,7 @@ async function main() {
   renderMetrics();
   refresh();
   bindControls();
+  setupAreaSwitch();
   setTime(0);
   $('loading').remove();
   // 網址有指定事件或船就直接開；第一次來的人才顯示歡迎畫面
