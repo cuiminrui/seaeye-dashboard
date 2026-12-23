@@ -1346,7 +1346,7 @@ function renderFilters() {
   }
 }
 
-// ---------- 人工檢視 ----------
+// ---------- 警示檢視 ----------
 // 點選警示後可標記「值得關注／誤報／不確定」（或按 1／2／3），存在這台瀏覽器裡，可匯出 CSV；
 // python -m seaeye review 讀 CSV 算出各類警示的精確率
 const REVIEW_KEY = 'seaeye-review';
@@ -1371,7 +1371,7 @@ function renderReviewBar() {
   const high = alerts.filter((a) => a.sev === 'high' && !a.sim);
   const done = high.filter((a) => reviews[reviewKey(a)]).length;
   const total = Object.keys(reviews).length;
-  $('review-bar').innerHTML = `人工檢視：高優先 ${done}／${high.length} 則已標記` +
+  $('review-bar').innerHTML = `警示檢視：高優先 ${done}／${high.length} 則已標記` +
     (total ? `（共 ${total} 則）<button id="review-export" class="link-btn">匯出 CSV</button>` : '・點選警示後按 1／2／3 標記');
   if (total) $('review-export').onclick = exportReviews;
 }
@@ -1428,7 +1428,7 @@ function renderAlertList(force) {
       (a === state.selected ? '<div class="a-review">' + Object.entries(REVIEW_LABEL).map(([k, label], n) =>
         `<button data-r="${k}" class="${reviews[reviewKey(a)] === k ? 'on' : ''}">${n + 1} ${label}</button>`).join('') + '</div>' : '');
     const mark = reviews[reviewKey(a)];
-    if (mark) li.querySelector('.a-head span').insertAdjacentHTML('beforeend', `<span class="badge review ${mark}" title="人工檢視：${REVIEW_LABEL[mark]}">${REVIEW_MARK[mark]}</span>`);
+    if (mark) li.querySelector('.a-head span').insertAdjacentHTML('beforeend', `<span class="badge review ${mark}" title="檢視：${REVIEW_LABEL[mark]}">${REVIEW_MARK[mark]}</span>`);
     li.querySelectorAll('.a-review button').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); setReview(a, b.dataset.r); }));
     li.querySelectorAll('.sbd-push').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); sbdPush(a, b); }));
     li.querySelectorAll('.a-sbd').forEach((el) => (el.onclick = (e) => e.stopPropagation()));
@@ -1973,7 +1973,7 @@ function recScenes() {
         ? (md ? `${md.n_days} 天實測（${md.days[0].slice(5).replace('-', '/')}～${md.days[1].slice(5).replace('-', '/')}）：融合預測比常速度外推準 ${pct(md.gain)}` +
             `（95% 區間 ${pct(md.gain_ci[0])}～${pct(md.gain_ci[1])}），${md.days_improved === md.n_days ? `${md.n_days} 天每天都較好` : `${md.days_improved}/${md.n_days} 天較好`}；` : '') +
           '時鐘下方可切換 6/1～6/7，線上展示：cuiminrui.github.io/seaeye-dashboard'
-        : e < 32 ? '下一步：接上臺灣周邊海域的衛星 AIS 與 SAR 影像，支援海巡監控、漁業管理與海纜保護——資料欄位相同，程式不用改'
+        : e < 32 ? '換到其他海域只要改範圍：資料欄位相同、程式不用改，支援海巡監控、漁業管理與海纜保護'
         : '線上展示：cuiminrui.github.io/seaeye-dashboard（連結放在影片下方的說明欄，歡迎自己操作）' },
   ];
   return scenes.filter(Boolean);
