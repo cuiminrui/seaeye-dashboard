@@ -1709,7 +1709,8 @@ function linkParams() {
 }
 
 function updateUrl() {
-  const qs = linkParams().toString();
+  // 網址列只留日期：重新整理或下次打開都從乾淨的畫面開始；要連到特定畫面用「分享」（copyLink）
+  const day = linkParams().get('day'), qs = day ? `day=${day}` : '';
   history.replaceState(null, '', qs ? `?${qs}` : location.pathname);
 }
 
@@ -1741,7 +1742,8 @@ function applyUrl() {
     applyTime();
     return true;
   }
-  if (p.get('rescue') && D.rescue?.showcase) { startRescue('hungarian', true); return true; }
+  // 分享的連結一定有時間；只有 ?rescue=1 的是舊版自動寫進網址列、留在瀏覽紀錄裡的，不理它
+  if (p.get('rescue') && t && D.rescue?.showcase) { startRescue('hungarian', true); return true; }
   const ev = Number(p.get('event'));
   if (ev && simList()[ev - 1]) {
     state.simOnly = true;
@@ -2500,7 +2502,9 @@ async function main() {
   }
   $('loading').remove();
   // 網址有指定事件或船就直接開；第一次來的人才顯示歡迎畫面
+  const record = new URLSearchParams(location.search).get('record');
   if (!applyUrl() && !storeGet(WELCOME_KEY)) showWelcome(true);
+  if (!record) updateUrl(); // 分享連結開過一次就清掉，重新整理回到乾淨的畫面
   if (!wait) extraP.then(mergeAll);
   requestAnimationFrame(frame);
 }
