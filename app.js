@@ -111,6 +111,7 @@ const state = {
   highOnly: true, // 警示列表預設只列高優先（模擬情境一律列出），一般警示收起來
   byRisk: false,  // 警示列表依風險分數排序（預設依時間，最新的在上）
   detail: false,  // 船舶卡片：簡易說明／各預測器與權重
+  solo: false,    // 連點兩下同一艘船：只看這艘，其他船的預測都收起來
 };
 let D, map, overlay, t0ms, trips = { all: [], moving: [] }, alerts = [], listKey = '', lastFrame = null;
 const vesselCache = new Map(); // MMSI → 完整預測（undefined：未載入、'loading'、null：沒有資料）
@@ -783,7 +784,7 @@ function layers() {
   const rescue = rescueLayers();
   // 之前的預測軌跡：航行中的船（點選中的船一定畫），救援示範時收起來
   const pastAll = state.showPast && !state.rescue
-    ? vessels.filter((v) => (state.pastFocusOnly ? v === focusVessel : v.trip.mv || v === focusVessel))
+    ? vessels.filter((v) => (state.pastFocusOnly || state.solo ? v === focusVessel : v.trip.mv || v === focusVessel))
       .map((v) => pastPredictions(v.trip, t)) : [];
   const past = pastAll.flatMap((x) => x.paths), pastGaps = pastAll.map((x) => x.gap).filter(Boolean);
   const predLines = [], predDots = [], cones = [];
@@ -792,6 +793,7 @@ function layers() {
   for (const v of vessels) {
     // 救援示範時先收起預測，畫面只留航線；整段多半低速的船只在點選時畫
     if ((!v.trip.mv && v !== focusVessel) || state.rescue) continue;
+    if (state.solo && v !== focusVessel) continue;
     const pr = (state.showPred || (state.showCone && v === focusVessel)) && predictionAt(v.trip.m, t);
     if (!pr) continue;
     const ok = pr.pts.map((p, k) => p && pr.r[k] != null && { pos: p, k, r: pr.r[k] }).filter(Boolean);
@@ -1191,7 +1193,31 @@ function shipScale() {
   return Math.min(1.8, Math.max(0.55, (map.getZoom() - 5.5) / 4));
 }
 
+// 連點兩下（或再點一次）同一艘船：打開各預測器比較，並收起其他船的預測；再點一次恢復
+const DOUBLE_CLICK_MS = 400;
+let clickedShip = null, clickedAt = 0, detailBeforeSolo = false;
+
+function setSolo(on) {
+  if (on === state.solo) return;
+  if (on) { detailBeforeSolo = state.detail; state.detail = true; } else state.detail = detailBeforeSolo;
+  state.solo = on;
+  focusKey = '';
+}
+
+function clickShip(mmsi, first) {
+  const now = performance.now(), quick = now - clickedAt < DOUBLE_CLICK_MS;
+  clickedAt = now;
+  if (state.focus === mmsi && clickedShip === mmsi) {
+    if (!(state.solo && quick)) setSolo(!state.solo); // 快速連點的最後一下不算「再點一次恢復」
+    return;
+  }
+  first();
+  clickedShip = mmsi;
+}
+
 function setFocus(mmsi) {
+  setSolo(false);
+  clickedShip = null;
   state.focus = mmsi;
   focusKey = '';
   document.body.classList.toggle('has-focus', !!mmsi);
@@ -1242,6 +1268,8 @@ function updateFocusCard(v, full, verify) {
   if (verify)
     html += `<div class="f-verify">${VERIFY_H} 分鐘前的預測，與船實際到達位置相差 <b>${Math.round(verify.error)} 公尺</b>（地圖上的空心圈與連線）</div>`;
 
+  if (state.solo) html += '<div class="f-sub">只看這艘：其他船的預測已收起，再點一次這艘船恢復</div>';
+
   if (v && !state.detail) {
     html += plainSummary(v);
     if (full && full !== 'loading')
@@ -1267,7 +1295,7 @@ function updateFocusCard(v, full, verify) {
   }
   card.innerHTML = html;
   $('f-close').onclick = () => { state.selected = null; setFocus(null); updateUrl(); };
-  if ($('f-detail')) $('f-detail').onclick = () => { state.detail = !state.detail; storeSet(DETAIL_KEY, state.detail ? '1' : '0'); };
+  if ($('f-detail')) $('f-detail').onclick = () => { state.solo = false; state.detail = !state.detail; storeSet(DETAIL_KEY, state.detail ? '1' : '0'); };
 }
 
 function nMethods() {
@@ -2442,15 +2470,19 @@ async function main() {
   overlay = new deck.MapboxOverlay({
     interleaved: false, getTooltip: tooltip, layers: [],
     onClick: ({ object, layer }) => {
-      if (object && layer.id === 'vessels') { stopRescue(); state.selected = null; setFocus(object.trip.m); }
+      if (object && layer.id === 'vessels') clickShip(object.trip.m, () => { stopRescue(); state.selected = null; setFocus(object.trip.m); });
       else if (object && layer.id === 'ghosts') { stopRescue(); state.selected = null; setFocus(object.m); }
-      else if (object && layer.id === 'alert-rings') return select(object);
+      else if (object && layer.id === 'alert-rings') return clickShip(object.m, () => select(object));
       else if (object && layer.id === 'area-names') return flyArea(object.k);
       else if (!object) setFocus(null); // 點空白處取消點選
       updateUrl();
     },
   });
   map.addControl(overlay);
+  // 連點兩下船是「只看這艘」，不要同時放大地圖
+  map.on('dblclick', (e) => {
+    if (overlay.pickObject({ x: e.point.x, y: e.point.y, layerIds: ['vessels', 'alert-rings'] })) e.preventDefault();
+  });
 
   renderMetrics();
   refresh();
