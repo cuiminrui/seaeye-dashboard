@@ -1547,6 +1547,7 @@ function setPlaying(on) {
 }
 
 const COLLAPSE_KEY = 'seaeye-collapsed';
+const METRICS_KEY = 'seaeye-metrics-open';
 
 function setupCollapse() {
   // 四個框（標題列、數據面板、圖例、播放列）各自收合；收合了哪些記在瀏覽器裡，下次開啟照舊
@@ -2156,6 +2157,18 @@ function bindControls() {
   $('w-explore').onclick = () => closeWelcome(false);
   $('panel-toggle').onclick = () => document.body.classList.toggle('panel-open');
   setupCollapse();
+  // 預測誤差預設收合，點標題展開；選擇記在瀏覽器裡
+  const openMetrics = (on) => {
+    $('metrics-section').classList.toggle('folded', !on);
+    $('metrics-fold').setAttribute('aria-expanded', String(on));
+  };
+  openMetrics(storeGet(METRICS_KEY) === '1');
+  $('metrics-fold').onclick = () => {
+    const on = $('metrics-section').classList.contains('folded');
+    openMetrics(on);
+    storeSet(METRICS_KEY, on ? '1' : '0');
+    $('metrics-fold').blur(); // 不然之後按空白鍵會再按一次這個按鈕
+  };
   $('ticks').onclick = jumpOnTimeline;
   $('metrics-toggle').onclick = () => {
     const table = $('metrics-section').classList.toggle('show-table');
@@ -2370,9 +2383,9 @@ function renderDaySelect() {
 }
 
 async function main() {
-  // 網址的 ?theme=light／dark 優先（例如決審投影直接開淺色版），其次是上次的選擇
+  // 網址的 ?theme=light／dark 優先（例如決審投影直接開淺色版），其次是上次的選擇，都沒有就用淺色
   const themeParam = new URLSearchParams(location.search).get('theme');
-  const light = themeParam ? themeParam === 'light' : storeGet(THEME_KEY) === 'light';
+  const light = themeParam ? themeParam !== 'dark' : storeGet(THEME_KEY) !== 'dark';
   setTheme(light, false);
   try {
     await loadDayIndex();

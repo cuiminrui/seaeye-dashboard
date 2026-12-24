@@ -20,7 +20,7 @@
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script src="https://unpkg.com/deck.gl@9.0.38/dist.min.js"></script>
 </head>
-<body>
+<body class="light">
   <div id="map"></div>
 
   <header id="topbar" class="glass">
@@ -57,8 +57,8 @@
       <div class="kpi"><div class="kpi-value" id="kpi-total">0</div><div class="kpi-label">累計警示</div></div>
     </section>
 
-    <section id="metrics-section">
-      <h2>預測誤差（航行中船舶）<button id="metrics-toggle" class="link-btn">看完整表格</button></h2>
+    <section id="metrics-section" class="folded">
+      <h2><button id="metrics-fold" aria-expanded="false" title="展開／收合">預測誤差（航行中船舶）</button><button id="metrics-toggle" class="link-btn">看完整表格</button></h2>
       <div id="metric-bars"></div>
       <table id="metrics"></table>
       <div class="note" id="metrics-note"></div>
