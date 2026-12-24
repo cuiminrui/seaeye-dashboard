@@ -61,7 +61,7 @@
       <h2>預測誤差（航行中船舶）<button id="metrics-toggle" class="link-btn">看完整表格</button></h2>
       <div id="metric-bars"></div>
       <table id="metrics"></table>
-      <p class="note" id="metrics-note"></p>
+      <div class="note" id="metrics-note"></div>
     </section>
 
     <section class="alerts">
@@ -79,19 +79,17 @@
   <div id="legend" class="glass">
     <button class="collapse-btn" data-box="legend" aria-label="收合／展開圖例"></button>
     <div class="legend-title">圖例</div>
-    <div><i class="ship" style="background:#2dd4bf"></i>航行中（船頭＝航向）</div>
-    <div><i class="ship small" style="background:#64748b"></i>停泊／低速</div>
-    <div><i class="ship" style="background:#fbbf24"></i>模擬注入的船</div>
-    <div><i class="ship rescue" style="background:#ff40a0"></i>救援船（<span id="legend-rescue-n">0</span> 艘，搜尋「救援」可列出）</div>
-    <div><i class="swatch dot" style="background:#38bdf8"></i>融合預測（5／15／30 分，可選到 60 分）</div>
-    <div><i class="swatch past"></i>之前的預測（15 分鐘前預測的位置，對照實際航跡）</div>
+    <div class="lg-h">船</div>
+    <div class="lg-row"><span><i class="ship" style="background:#2dd4bf"></i>航行中</span><span><i class="ship small" style="background:#64748b"></i>停泊</span><span><i class="ship" style="background:#fbbf24"></i>模擬注入</span></div>
+    <div class="lg-row"><span title="搜尋「救援」可列出"><i class="ship rescue" style="background:#ff40a0"></i>救援船 <span id="legend-rescue-n">0</span> 艘</span><span id="legend-ghost" class="hidden"><i class="ship ghost"></i>訊號中斷（最後位置）</span></div>
+    <div class="lg-h">預測</div>
+    <div><i class="swatch dot" style="background:#38bdf8"></i>融合預測（5／15／30 分鐘後）</div>
+    <div><i class="swatch past"></i>15 分鐘前的預測（對照實際航跡）</div>
     <div><i class="swatch cone"></i>90% 不確定範圍（實測涵蓋 <span id="legend-cov">—</span>）</div>
-    <div class="muted" id="legend-methods">點選船舶：看簡易說明，或比較融合與各預測器</div>
-    <div id="legend-ghost" class="hidden"><i class="ship ghost"></i>訊號中斷（最後回報位置）</div>
-    <div><i class="swatch ring" style="border-color:#f97316"></i>偏航</div>
-    <div><i class="swatch ring" style="border-color:#ef4444"></i>疑似關閉 AIS（點選後的橘色圓：建議 SAR 衛星取像範圍）</div>
-    <div><i class="swatch ring" style="border-color:#a855f7"></i>異常滯留</div>
+    <div class="lg-h">警示</div>
+    <div class="lg-row"><span><i class="swatch ring" style="border-color:#f97316"></i>偏航</span><span title="點選後的橘色圓：建議 SAR 衛星取像範圍"><i class="swatch ring" style="border-color:#ef4444"></i>疑似關閉 AIS</span><span><i class="swatch ring" style="border-color:#a855f7"></i>異常滯留</span></div>
     <div id="legend-zone" class="hidden"><i class="swatch zone"></i>指定海域（示範用假設範圍）</div>
+    <div class="muted" id="legend-methods">點選船舶：看簡易說明，或比較融合與各預測器</div>
     <details id="legend-class-box"><summary>船型圖示（拉近後畫在船身裡）</summary><div id="legend-classes"></div></details>
   </div>
 
@@ -113,11 +111,17 @@
     <button id="rescue-btn" title="救援調度示範（R）">🚑<span class="btn-text"> 救援</span></button>
     <button id="prev-alert" title="上一則警示（←）">◀<span class="btn-text"> 上一則</span></button>
     <button id="next-alert" title="下一則警示（→）"><span class="btn-text">下一則 </span>▶</button>
-    <label class="opt"><input type="checkbox" id="show-pred" checked> 預測</label>
-    <label class="opt"><input type="checkbox" id="show-cone" checked> 範圍</label>
-    <label class="opt" title="藍色虛線：15 分鐘前預測船會在的位置，和實際航跡對照"><input type="checkbox" id="show-past" checked> 預測對照</label>
-    <label class="opt" title="預測畫到 30 分鐘或 60 分鐘後">預測到 <select id="max-h"><option value="30">30 分</option><option value="60">60 分</option></select></label>
-    <label class="opt"><input type="checkbox" id="show-idle" checked> 停泊船</label>
+    <div class="layers-wrap">
+      <button id="layers-btn" title="地圖上要顯示哪些東西" aria-haspopup="true" aria-expanded="false" aria-controls="layers-menu">圖層 ▴</button>
+      <div id="layers-menu" class="glass hidden" role="group" aria-label="地圖圖層">
+        <div class="lm-title">地圖上顯示</div>
+        <label><input type="checkbox" id="show-pred" checked><i class="swatch dot" style="background:#38bdf8"></i>預測位置<small>（P）</small></label>
+        <label><input type="checkbox" id="show-cone" checked><i class="swatch cone"></i>90% 不確定範圍</label>
+        <label title="藍色虛線：15 分鐘前預測船會在的位置，和實際航跡對照"><input type="checkbox" id="show-past" checked><i class="swatch past"></i>預測對照（15 分鐘前的預測）</label>
+        <label><input type="checkbox" id="show-idle" checked><i class="ship small" style="background:#64748b"></i>停泊／低速船</label>
+        <label title="預測畫到 30 分鐘或 60 分鐘後">預測畫到 <select id="max-h"><option value="30">30 分鐘後</option><option value="60">60 分鐘後</option></select></label>
+      </div>
+    </div>
   </footer>
 
   <div id="source"></div>
@@ -128,23 +132,27 @@
 
   <div id="welcome" class="hidden" role="dialog" aria-modal="true" aria-labelledby="w-title">
     <div class="w-card glass">
-      <div class="w-logo">海眼 <span>SeaEye</span></div>
-      <h1 id="w-title">衛星 AIS 船舶軌跡預測與異常航行預警</h1>
-      <p class="w-sub">2026 衛星數位應用創新大賽・實作組作品</p>
+      <div class="w-head">
+        <img class="w-mark" src="logo.svg" alt="">
+        <div>
+          <div class="w-logo">海眼 <span>SeaEye</span></div>
+          <h1 id="w-title">衛星 AIS 船舶軌跡預測與異常航行預警</h1>
+          <p class="w-sub">2026 衛星數位應用創新大賽・實作組作品</p>
+        </div>
+      </div>
       <ul>
-        <li>這是 <b id="w-date">2023-06-01</b> 美國南加州外海一整天、<b id="w-vessels">1,309</b> 艘船的<b>真實 AIS 資料</b>回放（NOAA 公開資料）；時鐘下方的選單可切換 <b>6/1～6/7</b>。</li>
-        <li>系統即時預測每艘船 <b>5／15／30 分鐘後</b>的位置（藍點與淡藍扇形）。<b>藍色虛線</b>是 15 分鐘前預測的位置，和青綠色的實際航跡對照，就看得出準不準。</li>
-        <li>船身上的圖案代表船型：貨櫃＝貨輪、魚＝漁船、醫療箱＝救援船（桃紅色船身）、警徽＝執法船……圖例最下方可展開對照。</li>
-        <li>船<b>偏航</b>、<b>疑似關閉 AIS</b> 或在指定海域<b>異常滯留</b>時發出警示，依<b>風險分數</b>排序並寫出理由。標示 <span class="badge sim">模擬情境</span> 的是刻意注入真實航跡的測試案例，不是真實發生的事。</li>
-        <li>點任何一艘船，先看簡易說明；按「看詳細」可以比較融合結果與<span id="w-methods">各預測器</span>的路線和權重。</li>
-        <li>訊號中斷的船會在最後位置留下<b>淡色船影</b>；多艘船同時失聯時，系統研判是岸基接收站斷訊，不當成可疑行為。</li>
-        <li>按下方的 <b>🚑 救援</b>，看多艘船同時求救時，系統如何指派附近的船（也可加入港內待命的救援船）並規劃避開陸地的航線（模擬情境）。</li>
+        <li><b>真實資料回放</b>：<b id="w-date">2023-06-01</b> 美國南加州外海一整天、<b id="w-vessels">1,309</b> 艘船的 AIS 資料（NOAA 公開資料）。時鐘下方可切換 <b>6/1～6/7</b><span id="w-gulf" class="hidden">；6/1 可用標題列的按鈕切到第二個海域<b>德州墨西哥灣</b>（<b id="w-gulf-n">0</b> 艘，同一套程式）</span>。</li>
+        <li><b>預測</b>：每艘船 5／15／30 分鐘後的位置（藍點）與 90% 範圍（淡藍扇形）；<b>藍色虛線</b>是 15 分鐘前的預測，和實際航跡對照。點船可比較融合結果與<span id="w-methods">各預測器</span>。</li>
+        <li><b>警示</b>：偏航、疑似關閉 AIS、異常滯留，依風險分數排序並寫出理由。標示 <span class="badge sim">模擬情境</span> 的是刻意注入真實航跡的測試案例，不是真實發生的事。</li>
+        <li><b>訊號中斷</b>：船在最後位置留下淡色船影；多艘船同時失聯時，研判是岸基接收站斷訊，不當成可疑行為。</li>
+        <li><b>🚑 救援</b>：多艘船同時求救時，系統指派附近的船並規劃避開陸地的航線（模擬情境）。</li>
       </ul>
       <div class="w-actions">
         <button id="w-tour" class="primary">▶ 開始導覽（約 4 分鐘）</button>
         <button id="w-explore">自己探索</button>
       </div>
-      <p class="w-note">之後可以按右上角的「？」再看一次說明。建議用電腦瀏覽；按 V 可播放約 4 分半的錄影版導覽。</p>
+      <p class="w-note">之後可以按右上角的「？」再看一次說明。建議用電腦瀏覽。</p>
+      <p class="w-keys"><b>快捷鍵</b> 空白鍵 播放／暫停 · ← → 上／下一則警示 · G 導覽 · R 救援示範 · S Sentinel-1 實際影像 · P 預測開關 · H 隱藏介面 · V 錄影版導覽 · Esc 取消</p>
     </div>
   </div>
 

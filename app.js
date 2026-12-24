@@ -31,7 +31,7 @@ const METHOD_STYLE = {
 
 // 訊號中斷：最後位置留下淡色船影。沒再回報的船影最多留 2 小時，靠近範圍邊緣的（多半駛出範圍）留 20 分鐘
 const GHOST_MAX_S = 7200, GHOST_EDGE_S = 1200;
-const GHOST_COLOR = { outage: [148, 163, 184], alert: COLOR.ais_gap, edge: [100, 116, 139], short: [148, 163, 184], end: [148, 163, 184] };
+const GHOST_COLOR = { outage: [148, 163, 184], alert: COLOR.ais_gap, edge: [100, 116, 139], short: [148, 163, 184], end: [148, 163, 184], other: [148, 163, 184] };
 const DETAIL_KEY = 'seaeye-detail';
 const COMPASS = ['北', '東北', '東', '東南', '南', '西南', '西', '西北'];
 const MASK_EXT = deck.MaskExtension ? new deck.MaskExtension() : null;
@@ -598,6 +598,8 @@ function gapText(g, t) {
   if (g.k === 'alert') return `訊號中斷 ${min} 分鐘：滿 60 分鐘已發出「疑似關閉 AIS」警示${back}`;
   if (g.k === 'edge') return `訊號中斷 ${min} 分鐘：最後位置靠近資料範圍邊緣，多半是駛出範圍`;
   if (g.k === 'short') return `訊號中斷 ${min} 分鐘（未滿 60 分鐘，不發警示）${back}`;
+  // 滿 60 分鐘但不符合警示條件（例如靠近港口、之前回報太少）
+  if (g.k === 'other') return `訊號中斷 ${min} 分鐘（不符合警示條件，例如靠近港口，不發警示）${back}`;
   return `訊號中斷 ${min} 分鐘，之後沒有再收到回報`;
 }
 
@@ -814,6 +816,8 @@ function layers() {
   const pending = s && s.ts <= t && t < s.td ? [s] : [];
 
   return [
+    // 兩個海域相距約 2,000 公里：拉遠時畫出各自的範圍框與名稱，看得出船在哪裡
+    ...areaLayers(theme),
     // 滯留偵測的指定海域（示範用的假設範圍），畫在最底層
     ...s1Layers(theme, t),
     new deck.PolygonLayer({
@@ -895,7 +899,7 @@ function layers() {
     new deck.IconLayer({
       id: 'ghosts', data: ghosts, pickable: true, iconAtlas: SHIP_ICON.atlas, iconMapping: SHIP_ICON.mapping,
       getIcon: () => 'ship', getPosition: (d) => [d.lon, d.lat], getAngle: (d) => -(d.c ?? 0),
-      getSize: 24, sizeScale: shipScale(), getColor: (d) => [...GHOST_COLOR[d.k], 120 + 60 * pulse],
+      getSize: 24, sizeScale: shipScale(), getColor: (d) => [...(GHOST_COLOR[d.k] || GHOST_COLOR.end), 120 + 60 * pulse],
       updateTriggers: { getColor: pulse },
     }),
     new deck.TextLayer({
@@ -1177,7 +1181,7 @@ function renderRescueCard() {
 function updateKpis(vessels) {
   const t = state.t;
   const vis = visibleAlerts();
-  $('kpi-moving').textContent = vessels.filter((v) => v.trip.mv && (v.sog ?? 0) >= 3).length;
+  $('kpi-moving').textContent = vessels.filter((v) => v.trip.mv && (v.sog ?? 0) >= 3 && inArea(v.trip)).length;
   $('kpi-active').textContent = vis.filter((a) => a.td <= t && t <= a.td + ACTIVE_S).length;
   $('kpi-total').textContent = vis.filter((a) => a.td <= t).length;
 }
@@ -1319,17 +1323,25 @@ function renderMetrics() {
     `<div class="mtrack"><i style="width:${((r.ADE / maxAde) * 100).toFixed(1)}%"></i></div>` +
     `<em>${Math.round(r.ADE).toLocaleString('en-US')}</em></div>`).join('') +
     `<div class="mbar-caption">ADE：5／15／30 分鐘三個時距的平均位移誤差（公尺），越短越好</div>`;
-  $('metrics-note').textContent =
-    `${info.vessels} 艘船、${info.paired_issue_points.toLocaleString()} 個配對發布點（未注入模擬異常）` +
-    (gain ? `；融合模型 ADE 較常速度低 ${gain}%` : '');
+  // 先放三個大數字（多日驗證），細節收在「數字怎麼來的」裡
+  let detail = `今天：${info.vessels} 艘船、${info.paired_issue_points.toLocaleString()} 個配對發布點（未注入模擬異常）` +
+    (gain ? `，融合模型 ADE 較常速度低 ${gain}%` : '');
+  let chips = '';
   const md = D.meta.multiday;
   if (md) {
     const pc = (x) => (x * 100).toFixed(1);
     const [dk, dn] = md.recall.deviation, [gk, gn] = md.recall.ais_gap;
-    $('metrics-note').textContent += `。${md.n_days} 天驗證（${md.days[0].slice(5)}～${md.days[1].slice(5)}，` +
+    chips = `<div class="mstats">` +
+      `<span><b>${pc(md.gain)}%</b>${md.n_days} 天平均更準<br>（${md.days_improved}/${md.n_days} 天都較好）</span>` +
+      `<span><b>${dk}/${dn}</b>模擬偏航<br>偵測到</span>` +
+      `<span><b>${gk}/${gn}</b>模擬訊號中斷<br>偵測到</span></div>`;
+    detail += `。${md.n_days} 天驗證（${md.days[0].slice(5)}～${md.days[1].slice(5)}，` +
       `${md.issue_points.toLocaleString()} 個發布點）：融合較 CV 低 ${pc(md.gain)}%（95% 區間 ${pc(md.gain_ci[0])}～${pc(md.gain_ci[1])}%），` +
-      `${md.days_improved}/${md.n_days} 天都較好；模擬注入召回率 偏航 ${dk}/${dn}、訊號中斷 ${gk}/${gn}`;
+      `${md.days_improved}/${md.n_days} 天都較好；每天在真實航跡注入模擬異常，系統偵測到的比例：偏航 ${dk}/${dn}、訊號中斷 ${gk}/${gn}`;
   }
+  const multi = Object.keys(AREA_VIEW).length > 1;
+  const area = multi ? `<div class="marea">${AREA_VIEW[state.area === 'gulf' ? 'gulf' : 'socal'].name}</div>` : '';
+  $('metrics-note').innerHTML = area + chips + `<details class="mnote"><summary>數字怎麼來的</summary>${detail}。</details>`;
 }
 
 function renderFilters() {
@@ -1499,7 +1511,7 @@ function renderTicks() {
 function outageTimes() {
   // 同一次接收站斷訊的船（彼此相隔 10 分鐘內）合併成一筆
   const out = [];
-  for (const g of (D.gaps || []).filter((g) => g.k === 'outage')) {
+  for (const g of (D.gaps || []).filter((g) => g.k === 'outage' && inArea(g))) {
     const o = out[out.length - 1];
     if (o && g.ts - o.last <= 600) { o.n += 1; o.last = g.ts; } else out.push({ ts: g.ts, last: g.ts, n: 1 });
   }
@@ -1567,7 +1579,7 @@ function viewPadding() {
   if (!wide) // 手機：上方有標題列與船舶卡片，下方有播放列
     return { top: state.focus || state.rescue ? 300 : 80, bottom: 140, left: 12, right: 12 };
   return {
-    top: 90, bottom: 80,
+    top: $('topbar').getBoundingClientRect().bottom + 10, bottom: 80,
     left: state.focus || state.rescue ? 340 + 32 : 16,
     right: $('panel').offsetWidth + 32,
   };
@@ -1580,6 +1592,7 @@ function flyTo(lon, lat, zoom) {
 function select(a) {
   // 跳到事件開始前 10 分鐘，讓觀眾看到船原本的航行，再看到異常發生
   stopRescue();
+  ensureArea(a);
   state.selected = a;
   setFocus(a.m); // 同時點選該船，直接看到各預測如何偏離
   // 滯留要停滿 1 小時才判定，直接跳到判定前 5 分鐘
@@ -1636,6 +1649,7 @@ function goVessel(m) {
   state.selected = null;
   const vt = trips.all.filter((d) => d.m === m);
   if (!vt.length) return;
+  ensureArea(vt[0]);
   let trip = vt.find((d) => d.t[0] <= state.t && state.t <= d.t[d.t.length - 1]);
   if (!trip) { trip = vt[0]; setTime(trip.t[0] + 60); }
   setFocus(m);
@@ -1650,9 +1664,9 @@ function goVessel(m) {
 function simList() {
   // 分享連結的事件編號：注入的模擬事件在前（依判定時間），示範海域的滯留排在後面，
   // 這樣加入示範海域之前分享出去的 ?event=N 仍指向同一則事件
-  const sim = alerts.filter((a) => a.sim && !a.area);
+  const sim = D.alerts.filter((a) => a.sim && !a.area);
   return [...sim.filter((a) => a.type !== 'loiter'), ...sim.filter((a) => a.type === 'loiter'),
-    ...alerts.filter((a) => a.sim && a.area)]; // 第二個海域的事件排最後，原本分享的 ?event=N 不變
+    ...D.alerts.filter((a) => a.sim && a.area)]; // 第二個海域的事件排最後，原本分享的 ?event=N 不變
 }
 
 function linkParams() {
@@ -2115,6 +2129,16 @@ function bindControls() {
   $('next-alert').onclick = () => { stopTour(); step(1); };
   $('tour').onclick = () => (tour.on ? stopTour() : startTour());
   $('rescue-btn').onclick = () => { stopTour(); state.rescue ? stopRescue() : startRescue(); };
+  // 圖層選單：按按鈕開關，點選單外面或按 Esc 收起
+  const layersOpen = (on) => {
+    $('layers-menu').classList.toggle('hidden', !on);
+    $('layers-btn').setAttribute('aria-expanded', String(on));
+    $('controls').classList.toggle('menu-open', on); // 選單開著時播放列疊在最上層（手機的「數據／警示」鈕才不會蓋住選單）
+  };
+  $('layers-btn').onclick = (e) => { e.stopPropagation(); layersOpen($('layers-menu').classList.contains('hidden')); $('layers-btn').blur(); };
+  $('layers-menu').onclick = (e) => e.stopPropagation();
+  document.addEventListener('click', () => layersOpen(false));
+  document.addEventListener('keydown', (e) => { if (e.code === 'Escape') layersOpen(false); });
   $('show-pred').onchange = (e) => { state.showPred = e.target.checked; };
   $('show-idle').onchange = (e) => { state.showIdle = e.target.checked; };
   $('show-cone').onchange = (e) => { state.showCone = e.target.checked; };
@@ -2170,32 +2194,86 @@ const AREA_VIEW = {}; // key → { name, bounds, source }
 const AREA_SHORT = { socal: '南加州', gulf: '德州' };
 const VESSEL_BASE = new Map(); // 第二個海域的船：單船預測檔放在那個海域的資料夾
 
-async function mergeAreas() {
+const areaStats = (d) => ({ metrics: d.metrics, multiday: d.meta.multiday, coverage90: d.meta.coverage90 });
+
+function fetchExtraAreas() {
+  // 第二個海域在背景下載：南加州先顯示，墨西哥灣（約 14 MB）下載好再加進地圖
   // 誤差面板的數字依目前看的海域切換（兩地時顯示南加州）
-  const stats = (d) => ({ metrics: d.metrics, multiday: d.meta.multiday, coverage90: d.meta.coverage90 });
-  AREA_VIEW.socal = { name: '南加州', bounds: D.meta.bounds, source: D.meta.source, ...stats(D) };
-  if (new URLSearchParams(location.search).get('record')) return;
-  for (const A of EXTRA_AREAS.filter((a) => a.day === D.meta.t0.slice(0, 10))) {
-    let G;
-    try {
-      const r = await fetch(`${A.path}data.json`, { cache: 'no-cache' });
-      if (!r.ok) continue;
-      G = await r.json();
-    } catch { continue; }
-    if (G.meta.t0 !== D.meta.t0) continue; // 時間軸要相同才能疊在一起
-    AREA_VIEW[A.key] = { name: A.name, bounds: G.meta.bounds, source: G.meta.source, ...stats(G) };
-    Object.assign(D.vessels, G.vessels);
-    Object.assign(D.preds, G.preds);
-    for (const m of Object.keys(G.preds)) VESSEL_BASE.set(m, A.path);
-    for (const d of G.trips) { d.area = A.key; D.trips.push(d); }
-    for (const a of G.alerts) a.area = A.key;
-    // 警示列表依判定時間排序（穩定排序：南加州原本的順序不變）
-    D.alerts = [...D.alerts, ...G.alerts].sort((a, b) => a.td - b.td);
-    D.gaps = [...(D.gaps || []), ...(G.gaps || []).map((g) => ({ ...g, area: A.key }))];
-    D.meta.duration = Math.max(D.meta.duration, G.meta.duration);
-    const b = D.meta.maskBounds || D.meta.bounds, g = G.meta.bounds;
-    D.meta.maskBounds = [Math.min(b[0], g[0]), Math.min(b[1], g[1]), Math.max(b[2], g[2]), Math.max(b[3], g[3])];
+  AREA_VIEW.socal = { name: '南加州', bounds: D.meta.bounds, source: D.meta.source, ...areaStats(D),
+    vessels: Object.keys(D.vessels || {}).length || D.meta.vessels };
+  if (new URLSearchParams(location.search).get('record')) return Promise.resolve([]); // 錄影只用南加州
+  return Promise.all(EXTRA_AREAS.filter((a) => a.day === D.meta.t0.slice(0, 10)).map((A) =>
+    fetch(`${A.path}data.json`, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null))
+      .then((G) => (G && G.meta.t0 === D.meta.t0 ? [A, G] : null)) // 時間軸要相同才能疊在一起
+      .catch(() => null))).then((list) => list.filter(Boolean));
+}
+
+function mergeArea(A, G) {
+  AREA_VIEW[A.key] = { name: A.name, bounds: G.meta.bounds, source: G.meta.source, ...areaStats(G),
+    vessels: Object.keys(G.vessels || {}).length };
+  Object.assign(D.vessels, G.vessels);
+  G.trips.forEach(decodeTrip);
+  Object.values(G.preds || {}).forEach(decodeTimes);
+  Object.assign(D.preds, G.preds);
+  for (const m of Object.keys(G.preds)) VESSEL_BASE.set(m, A.path);
+  for (const d of G.trips) {
+    d.area = A.key;
+    d.cls = CLASS_GLYPH[vinfo(d.m).key] ? vinfo(d.m).key : 'unknown';
+    d.rescue = d.cls === 'rescue';
   }
+  D.trips = [...D.trips, ...G.trips]; // 新陣列，deck.gl 才知道資料換了
+  for (const a of G.alerts) a.area = A.key;
+  // 警示列表依判定時間排序（穩定排序：南加州原本的順序不變）
+  D.alerts = [...D.alerts, ...G.alerts].sort((a, b) => a.td - b.td);
+  D.gaps = [...(D.gaps || []), ...(G.gaps || []).map((g) => ({ ...g, area: A.key }))];
+  D.meta.duration = Math.max(D.meta.duration, G.meta.duration);
+  const b = D.meta.maskBounds || D.meta.bounds, g = G.meta.bounds;
+  D.meta.maskBounds = [Math.min(b[0], g[0]), Math.min(b[1], g[1]), Math.max(b[2], g[2]), Math.max(b[3], g[3])];
+}
+
+function afterExtraAreas() {
+  // 合併完：重建船舶清單、陸地遮罩（範圍變大了）、警示列表與海域切換鈕
+  if (Object.keys(AREA_VIEW).length < 2) return;
+  trips.all = D.trips;
+  trips.moving = D.trips.filter((d) => d.mv || d.rescue);
+  tripMmsi = new Set(D.trips.map((d) => d.m));
+  seaMaskCache = null;
+  $('scrub').max = D.meta.duration;
+  if (AREA_VIEW.gulf) { $('w-gulf').classList.remove('hidden'); $('w-gulf-n').textContent = AREA_VIEW.gulf.vessels.toLocaleString('en-US'); }
+  setupAreaSwitch(); // 預設停在南加州：列表只列南加州的警示
+}
+
+function urlNeedsExtra() {
+  // 分享連結直接指到第二個海域（海域、事件編號或船）時，要等它下載完才能開
+  const p = new URLSearchParams(location.search);
+  const ev = Number(p.get('event')), m = Number(p.get('mmsi'));
+  return ['gulf', 'both'].includes(p.get('area')) || (ev > 0 && !simList()[ev - 1]) || (m > 0 && !tripMmsi.has(m));
+}
+
+// 目前看的海域：警示列表、時間軸與統計只算這個海域（「兩地」全部都算）
+function inArea(x) {
+  return !state.area || state.area === 'both' || (x.area || 'socal') === state.area;
+}
+
+function areaLayers(theme) {
+  const keys = Object.keys(AREA_VIEW);
+  if (keys.length < 2 || map.getZoom() >= 6.5) return [];
+  const data = keys.map((k) => {
+    const [x0, y0, x1, y1] = AREA_VIEW[k].bounds;
+    return { k, name: AREA_VIEW[k].name, path: [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], top: [(x0 + x1) / 2, y1] };
+  });
+  return [
+    new deck.PathLayer({
+      id: 'area-boxes', data, getPath: (d) => d.path, getColor: [...COLOR.pred, 170], widthMinPixels: 1.5,
+      ...(DASH_EXT ? { extensions: [DASH_EXT], getDashArray: [4, 3], dashJustified: true } : {}),
+    }),
+    new deck.TextLayer({
+      id: 'area-names', data, getPosition: (d) => d.top, getText: (d) => d.name, getSize: 14,
+      getColor: theme.text, getPixelOffset: [0, -14], fontFamily: CJK_FONT, fontWeight: 700, characterSet: 'auto',
+      background: true, getBackgroundColor: theme.labelBg, backgroundPadding: [6, 3], pickable: true,
+      updateTriggers: { getColor: theme.key, getBackgroundColor: theme.key },
+    }),
+  ];
 }
 
 function areaBounds(k) {
@@ -2208,16 +2286,28 @@ function areaBounds(k) {
 function flyArea(k, instant) {
   const b = areaBounds(k);
   map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 20, duration: instant ? 0 : 2500 }); // 地圖本身已扣掉面板的 padding
+  setArea(k);
+}
+
+function ensureArea(x) {
+  // 點到另一個海域的警示或船（分享連結、搜尋）時，列表與統計跟著切過去；地圖由呼叫端負責飛過去
+  const k = x?.area || 'socal';
+  if (Object.keys(AREA_VIEW).length > 1 && state.area !== 'both' && state.area !== k) setArea(k);
+}
+
+function setArea(k) {
+  state.area = k;
   const v = AREA_VIEW[k === 'both' ? 'socal' : k];
   Object.assign(D, { metrics: v.metrics });
   Object.assign(D.meta, { multiday: v.multiday, coverage90: v.coverage90 });
   renderMetrics();
   $('legend-cov').textContent = coverageText();
-  if (Object.keys(AREA_VIEW).length > 1) $('metrics-note').textContent = `【${v.name}】` + $('metrics-note').textContent;
   document.querySelectorAll('#area-switch button').forEach((el) => el.classList.toggle('on', el.dataset.area === k));
   $('source').textContent = '資料：' + (k === 'both'
     ? Object.values(AREA_VIEW).map((v) => v.source).join('；') : AREA_VIEW[k].source);
-  state.area = k;
+  alerts = D.alerts.filter(inArea);
+  if (state.selected && !inArea(state.selected)) state.selected = null;
+  refresh();
   updateUrl();
 }
 
@@ -2226,6 +2316,9 @@ function setupAreaSwitch() {
   $('area-switch').classList.remove('hidden');
   $('area-switch').onclick = (e) => { const k = e.target.dataset?.area; if (k) flyArea(k); };
   document.querySelector('#area-switch [data-area="socal"]').classList.add('on');
+  state.area = 'socal';
+  alerts = D.alerts.filter(inArea);
+  refresh();
 }
 
 // 匯出時航跡座標與時間用差值編碼（見 dashboard_export._delta_coords），載入後還原成一般陣列
@@ -2288,7 +2381,7 @@ async function main() {
     $('loading-text').textContent = '讀不到 data.json：請先執行 python -m seaeye dashboard，並用 http 伺服器開啟此頁';
     return;
   }
-  await mergeAreas();
+  const extraP = fetchExtraAreas();
   SAT = await fetch('satellite.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
   SARD = await fetch('sar.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
   S1 = await fetch('s1.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
@@ -2312,7 +2405,9 @@ async function main() {
   $('source').textContent = '資料：' + D.meta.source;
   $('w-date').textContent = D.meta.t0.slice(0, 10);
   // 清理後的船舶總數（與構想書一致）；地圖上只畫航跡夠長、能做預測的船
-  $('w-vessels').textContent = (Object.keys(D.vessels || {}).length || D.meta.vessels).toLocaleString('en-US');
+  // 合併第二個海域之前的南加州船數（D.vessels 合併後兩地都有）
+  $('w-vessels').textContent = (AREA_VIEW.socal?.vessels || Object.keys(D.vessels || {}).length || D.meta.vessels).toLocaleString('en-US');
+  if (AREA_VIEW.gulf) { $('w-gulf').classList.remove('hidden'); $('w-gulf-n').textContent = AREA_VIEW.gulf.vessels.toLocaleString('en-US'); }
   $('legend-cov').textContent = coverageText();
   if (!D.meta.horizons.includes(60)) $('max-h').closest('label').classList.add('hidden'); // 舊資料沒有 60 分鐘
   showVersion();
@@ -2337,6 +2432,7 @@ async function main() {
       if (object && layer.id === 'vessels') { stopRescue(); state.selected = null; setFocus(object.trip.m); }
       else if (object && layer.id === 'ghosts') { stopRescue(); state.selected = null; setFocus(object.m); }
       else if (object && layer.id === 'alert-rings') return select(object);
+      else if (object && layer.id === 'area-names') return flyArea(object.k);
       else if (!object) setFocus(null); // 點空白處取消點選
       updateUrl();
     },
@@ -2346,13 +2442,21 @@ async function main() {
   renderMetrics();
   refresh();
   bindControls();
-  setupAreaSwitch();
-  // 資料來源那行貼在標題列下方（標題列在筆電寬度會排成兩行）
-  new ResizeObserver(() => { $('source').style.top = `${Math.round($('topbar').getBoundingClientRect().bottom + 8)}px`; }).observe($('topbar'));
+  // 標題列在筆電寬度會排成兩行：資料來源、船舶卡片、提示訊息都要跟著往下（CSS 變數 --below-top）
+  new ResizeObserver(() => {
+    document.documentElement.style.setProperty('--below-top', `${Math.round($('topbar').getBoundingClientRect().bottom)}px`);
+  }).observe($('topbar'));
   setTime(0);
+  const mergeAll = (list) => { for (const [A, G] of list) mergeArea(A, G); afterExtraAreas(); };
+  const wait = urlNeedsExtra();
+  if (wait) {
+    $('loading-text').textContent = '載入第二個海域…';
+    mergeAll(await extraP);
+  }
   $('loading').remove();
   // 網址有指定事件或船就直接開；第一次來的人才顯示歡迎畫面
   if (!applyUrl() && !storeGet(WELCOME_KEY)) showWelcome(true);
+  if (!wait) extraP.then(mergeAll);
   requestAnimationFrame(frame);
 }
 

@@ -116,6 +116,14 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 .plain { font-size: 12.5px; line-height: 1.55; background: var(--raised); border-radius: 6px; padding: 6px 8px; margin-bottom: 8px; }
 .plain b { color: var(--accent); }
 .note { font-size: 11.5px; color: var(--muted); margin: 6px 0 0; line-height: 1.5; }
+/* 多日驗證的三個大數字 */
+.mstats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 4px; }
+.mstats span { background: var(--raised); border-radius: 6px; padding: 6px 4px; text-align: center; font-size: 11px; line-height: 1.35; color: var(--muted); }
+.mstats b { display: block; font-size: 17px; color: var(--accent); font-variant-numeric: tabular-nums; margin-bottom: 2px; }
+.marea { font-size: 11px; color: var(--text); margin-bottom: 2px; }
+.mnote { margin-top: 6px; }
+.mnote summary { cursor: pointer; color: var(--muted); }
+.mnote[open] summary { margin-bottom: 4px; }
 
 .alerts { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
@@ -170,6 +178,14 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
   left: 16px; bottom: 100px; padding: 10px 14px; font-size: 12.5px;
   display: grid; gap: 5px;
 }
+/* 圖例分成「船／預測／警示」三組，同組的短項目排在同一行 */
+#legend .lg-h { font-size: 11px; color: var(--muted); letter-spacing: 1px; margin-top: 3px; }
+#legend .lg-h:first-of-type { margin-top: 0; }
+#legend .lg-row { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+#legend .lg-row > span { white-space: nowrap; }
+#legend .lg-row .ship { margin: 0 6px 0 3px; }
+#legend .lg-row .swatch.ring { margin: 0 6px 0 2px; }
+#legend #legend-methods { font-size: 11.5px; margin-top: 3px; }
 .swatch { display: inline-block; width: 18px; height: 4px; border-radius: 2px; margin-right: 8px; vertical-align: middle; }
 .swatch.dot { width: 9px; height: 9px; border-radius: 50%; margin: 0 17px 0 4px; }
 .swatch.past { height: 0; border-top: 2px dashed #38bdf8; border-radius: 0; }
@@ -193,7 +209,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 #legend-classes img { width: 16px; height: 16px; }
 
 /* ---------- 點選船舶的資訊卡、救援示範卡（同一個位置） ---------- */
-#focus, #rescue { left: 16px; top: 120px; width: 340px; max-height: calc(100% - 240px); overflow-y: auto; padding: 12px 14px; font-size: 13px; }
+#focus, #rescue { left: 16px; top: calc(var(--below-top, 104px) + 42px); width: 340px; max-height: calc(100% - 240px); overflow-y: auto; padding: 12px 14px; font-size: 13px; }
 /* 點選船舶、導覽或救援示範時，左下圖例會和卡片、字幕搶位置，先收起來 */
 body.has-focus #legend, body.touring #legend, body.rescue-on #legend { display: none; }
 .r-modes { display: flex; gap: 6px; margin: 4px 0 10px; }
@@ -240,8 +256,8 @@ body.has-focus #legend, body.touring #legend, body.rescue-on #legend { display: 
 }
 #play { width: 44px; font-size: 16px; }
 #controls label { white-space: nowrap; color: var(--muted); }
-/* 筆電寬度：按鈕只留圖示（滑鼠移上去有說明），右邊的圖層開關才不會壓到數據面板 */
-@media (max-width: 1600px) {
+/* 較窄的螢幕：按鈕只留圖示（滑鼠移上去有說明），時間軸才不會被擠掉（圖層開關已收進選單，1440 以上放得下文字） */
+@media (max-width: 1439px) {
   #controls .btn-text { display: none; }
   #controls { gap: 8px; }
 }
@@ -251,9 +267,26 @@ body.has-focus #legend, body.touring #legend, body.rescue-on #legend { display: 
 #ticks { position: absolute; left: 0; right: 0; top: 0; height: 20px; cursor: pointer; }
 #ticks svg { display: block; width: 100%; height: 100%; }
 #tour.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+/* 圖層選單：原本播放列上的五個開關收進一個按鈕，按了往上展開 */
+.layers-wrap { position: relative; flex: none; }
+#layers-btn[aria-expanded="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+#layers-menu { bottom: calc(100% + 14px); right: -6px; min-width: 250px; padding: 12px 14px; z-index: 20;
+  display: flex; flex-direction: column; gap: 9px; font-size: 13.5px; }
+#layers-menu.hidden { display: none; }
+#controls.menu-open { z-index: 30; }
+/* 手機上「圖層」換到播放列第二行的最左邊：選單改成往右展開，才不會超出螢幕 */
+@media (max-width: 900px) { #layers-menu { right: auto; left: -6px; max-width: calc(100vw - 40px); } }
+#layers-menu .lm-title { font-size: 12px; color: var(--muted); }
+#controls #layers-menu label { display: flex; align-items: center; gap: 8px; color: var(--text); cursor: pointer; }
+#layers-menu label small { color: var(--muted); }
+#layers-menu .swatch, #layers-menu .ship { flex: none; }
+#layers-menu select { margin-left: auto; }
+.w-keys { font-size: 12px; color: var(--muted); margin: 6px 0 0; line-height: 1.7; }
+.w-keys b { color: var(--text); margin-right: 4px; }
 
 #source {
-  position: absolute; left: 16px; top: 84px; z-index: 2;
+  position: absolute; left: 16px; top: calc(var(--below-top, 76px) + 8px); z-index: 2;
+  max-width: calc(100% - var(--panel-w) - 64px); box-sizing: border-box;
   font-size: 12px; color: var(--muted); background: var(--glass); padding: 4px 10px; border-radius: 6px;
 }
 /* 導覽字幕：放在地圖下方中央，錄影時隱藏介面（H）也會保留 */
@@ -263,15 +296,19 @@ body.has-focus #legend, body.touring #legend, body.rescue-on #legend { display: 
   font-size: 18px; font-weight: 600; line-height: 1.5; text-align: center; z-index: 3;
 }
 body.clean #caption { bottom: 32px; }
+/* 快捷鍵改放在說明視窗（？），畫面上不再常駐一行小字 */
+#hint { display: none !important; }
 #hint {
   position: absolute; left: 16px; right: calc(var(--panel-w) + 32px); bottom: 84px; z-index: 1; text-align: center;
   font-size: 11.5px; color: var(--muted); opacity: 0.8; pointer-events: none;
 }
-#toast { left: 50%; transform: translateX(-50%); top: 90px; padding: 8px 14px; font-size: 13px; z-index: 30; max-width: 90vw; word-break: break-all; }
+#toast { left: 50%; transform: translateX(-50%); top: calc(var(--below-top, 76px) + 14px); padding: 8px 14px; font-size: 13px; z-index: 30; max-width: 90vw; word-break: break-all; }
 
 /* ---------- 歡迎畫面 ---------- */
 #welcome { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 16px; background: rgba(2, 6, 23, 0.6); }
 #welcome .w-card { position: relative; width: 100%; max-width: 580px; max-height: 100%; overflow-y: auto; padding: 28px; }
+.w-head { display: flex; align-items: center; gap: 16px; margin-bottom: 6px; }
+.w-mark { width: 84px; height: 84px; flex: none; }
 .w-logo { font-size: 32px; font-weight: 700; color: var(--accent); letter-spacing: 4px; }
 .w-logo span { font-size: 16px; color: var(--muted); letter-spacing: 1px; margin-left: 8px; }
 #welcome h1 { font-size: 20px; margin: 6px 0 2px; }
@@ -390,7 +427,7 @@ body.recording.rec-panel #panel { display: block; }
   #controls { left: 8px; right: 8px; bottom: 8px; flex-wrap: wrap; gap: 6px; padding: 8px; }
   #timeline { order: -1; flex-basis: 100%; }
   .opt, .btn-text { display: none; }
-  #focus, #rescue { left: 8px; right: 8px; width: auto; top: 104px; max-height: 38%; }
+  #focus, #rescue { left: 8px; right: 8px; width: auto; top: calc(var(--below-top, 96px) + 8px); max-height: 38%; }
   #caption { left: 8px; right: 8px; bottom: 170px; width: auto; max-width: none; font-size: 14px; }
   #welcome .w-card { padding: 20px; }
   #welcome ul { font-size: 13.5px; }
