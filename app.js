@@ -1257,8 +1257,27 @@ function weightChart(d, t) {
     `<div class="wchart-axis"><span>${clock(Math.max(0, t - span))}</span><span>50%</span><span>${clock(t)}</span></div>`;
 }
 
+// 選了警示時，船舶卡片的船名下方一直有推播鈕（警示清單要等時間走到判定時刻才會列出那一則）。
+// 獨立於 #focus-body：卡片內容每 15 秒（畫面時間）重畫，按鈕放在裡面會按不到、也看不到傳送結果。
+let focusPushKey = '';
+function updateFocusPush() {
+  const box = $('focus-push'), a = state.selected;
+  const on = !!(window.SBD && a && a.m === state.focus);
+  const topic = on ? ntfyTopic() : '';
+  const key = on ? `${a.type}|${a.m}|${a.td}|${topic}` : '';
+  if (key === focusPushKey) return;
+  // 傳送中先不重畫（第一次推播會順便設定主題），否則看不到「已推播 ✓」；換了警示就照常重畫
+  if (on && box.querySelector('.sbd-push:disabled') && key.split('|', 3).join() === focusPushKey.split('|', 3).join()) return;
+  focusPushKey = key;
+  box.classList.toggle('hidden', !on);
+  box.innerHTML = on ? `<button class="sbd-push">推播到手機</button><span class="sbd-topic">📡 ${TYPE_LABEL[a.type]}（${clock(a.td)} 判定）` +
+    `<br>${topic ? `ntfy 主題：${esc(topic)}` : '第一次推播時設定 ntfy 主題'}</span>` : '';
+  if (on) box.querySelector('.sbd-push').onclick = (e) => sbdPush(a, e.currentTarget);
+}
+
 function updateFocusCard(v, full, verify) {
   const card = $('focus');
+  updateFocusPush();
   if (!state.focus) { card.classList.add('hidden'); focusKey = ''; return; }
   const status = full === undefined || full === 'loading' ? 'l' : full ? full.idx : 'n';
   const key = `${state.focus}|${v ? 1 : 0}|${status}|${Math.floor(state.t / 15)}|${ui().key}|${state.detail}`;
@@ -1274,6 +1293,8 @@ function updateFocusCard(v, full, verify) {
     '</span><button id="f-close" title="關閉（Esc）">✕</button></div>';
   html += `<div class="f-sub">${desc ? esc(desc) + ' · ' : ''}MMSI ${state.focus}</div>`;
   html += `<div class="f-sub">${v ? `航速 ${v.sog ?? '—'} 節 · 航向 ${Math.round(v.heading)}°` : gap ? '此刻沒有回報（訊號中斷中）' : '此刻沒有回報（尚未出現或已離開）'}</div>`;
+  $('focus-head').innerHTML = html; // 船名與航速在推播鈕上方，行數固定，按鈕才不會跳來跳去
+  html = '';
   if (gap) html += `<div class="f-verify">${esc(gapText(gap, state.t))}</div>`;
   if (verify)
     html += `<div class="f-verify">${VERIFY_H} 分鐘前的預測，與船實際到達位置相差 <b>${Math.round(verify.error)} 公尺</b>（地圖上的空心圈與連線）</div>`;
@@ -1303,7 +1324,7 @@ function updateFocusCard(v, full, verify) {
   } else if (v) {
     html += `<p class="note">${full === null ? '此刻沒有預測：航速低於 3 節，或剛開始回報、尚未累積足夠資料。' : '載入預測中…'}</p>`;
   }
-  card.innerHTML = html;
+  $('focus-body').innerHTML = html;
   $('f-close').onclick = () => { state.selected = null; setFocus(null); updateUrl(); };
   if ($('f-detail')) $('f-detail').onclick = () => { state.solo = false; state.detail = !state.detail; storeSet(DETAIL_KEY, state.detail ? '1' : '0'); };
 }

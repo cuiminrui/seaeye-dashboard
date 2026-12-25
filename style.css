@@ -377,6 +377,10 @@ body.recording.rec-panel #panel { display: block; }
 .sbd-push { font: inherit; font-size: 12px; padding: 2px 10px; border-radius: 6px; cursor: pointer;
   border: 1px solid #38bdf8; background: transparent; color: inherit; }
 .sbd-topic { opacity: 0.7; font-size: 11px; }
+/* 船舶卡片裡的推播鈕：在船名下方，位置固定 */
+#focus-push { margin: 8px 0; }
+#focus-push.hidden { display: none; }
+#focus-push .sbd-push { flex: none; font-size: 13px; padding: 5px 12px; }
 
 /* ---------- 四個框右上角的收合按鈕（電腦版；收合狀態記在瀏覽器裡） ---------- */
 .collapse-btn {
