@@ -62,7 +62,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 .top-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; flex: 0 1 auto; min-width: 0; }
 #area-switch { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 #area-switch.hidden { display: none; }
-#area-switch button { font: inherit; font-size: 13px; color: var(--muted); background: var(--raised); border: 0; padding: 5px 10px; cursor: pointer; white-space: nowrap; }
+#area-switch button { font: inherit; font-size: 13px; color: var(--muted); background: var(--raised); border: 0; padding: 5px 6px; cursor: pointer; white-space: nowrap; }
 #area-switch button + button { border-left: 1px solid var(--line); }
 #area-switch button.on { color: var(--text); background: var(--accent-soft, rgba(80, 160, 255, 0.22)); font-weight: 600; }
 .badge.area { background: rgba(255, 170, 60, 0.18); color: var(--text); }

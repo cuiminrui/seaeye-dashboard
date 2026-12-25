@@ -403,7 +403,7 @@ function satLayers(theme) {
 }
 
 // ---------- SAR 取像建議：疑似關閉 AIS 的船，下一顆 SAR 衛星過頂時該拍哪裡（seaeye/sar.py） ----------
-let S1 = null, S1_IMG = null; // dashboard/s1.json、s1_scene.png：Sentinel-1 實際影像的船舶偵測（只有 6/1 13:53）
+let S1S = []; // Sentinel-1 實際影像的船舶偵測：[{ d: s1.json, base: 所在資料夾, area, img }]（南加州 6/1 13:53、丹麥 6/1 05:32、德州 6/6 00:18）
 let SARD = null; // dashboard/sar.json：各船型組別的 (α, 半徑比例, 對照組比例)、每天的 SAR 可取像時段
 const SAR_COLOR = [251, 146, 60];
 const sarCache = new Map();
@@ -676,26 +676,35 @@ function zoneData() {
 const S1_WINDOW = 20 * 60;
 const S1_COLOR = { ais: [34, 197, 94], static: [148, 163, 184], dark: [249, 115, 22] };
 
+function s1Cur() {
+  // 目前這一天、目前看的海域有沒有影像（「全部」時取當天有的那一景）
+  if (!t0ms) return null;
+  return S1S.find((s) => {
+    const rel = s.d.t - t0ms / 1000;
+    return rel >= 0 && rel <= 86400 * 1.05 && (!state.area || state.area === 'both' ? true : s.area === state.area);
+  }) || null;
+}
+
 function s1Rel() {
   // 影像時刻換成目前這天的時間軸（秒）；不是同一天就不顯示
-  if (!S1 || !t0ms) return null;
-  const rel = S1.t - t0ms / 1000;
-  return rel >= 0 && rel <= 86400 * 1.05 ? rel : null;
+  const s = s1Cur();
+  return s ? s.d.t - t0ms / 1000 : null;
 }
 
 function s1Visible(t) {
   const rel = s1Rel();
-  return rel != null && !state.rescue && !s1Hidden && Math.abs(t - rel) <= S1_WINDOW;
+  return rel != null && t > 0 && !state.rescue && !s1Hidden && Math.abs(t - rel) <= S1_WINDOW; // t > 0：剛打開（停在 00:00）時畫面保持乾淨，德州那景在 00:18
 }
 
 let s1Hidden = false, s1Prev = null; // 再按一次 S：關掉影像並回到按 S 之前的畫面
 
 function s1Layers(theme, t) {
   if (!s1Visible(t)) return [];
-  if (!S1_IMG) { S1_IMG = 'loading'; const img = new Image(); img.onload = () => { S1_IMG = img; }; img.src = 's1_scene.png'; }
-  const b = S1.bbox, out = [];
-  if (S1_IMG instanceof HTMLImageElement)
-    out.push(new deck.BitmapLayer({ id: 's1-image', image: S1_IMG, bounds: [b[0], b[1], b[2], b[3]], opacity: 0.85 }));
+  const s = s1Cur();
+  if (!s.img) { s.img = 'loading'; const img = new Image(); img.onload = () => { s.img = img; }; img.src = `${s.base}s1_scene.png`; }
+  const b = s.d.bbox, out = [];
+  if (s.img instanceof HTMLImageElement)
+    out.push(new deck.BitmapLayer({ id: `s1-image-${s.area}`, image: s.img, bounds: [b[0], b[1], b[2], b[3]], opacity: 0.85 }));
   out.push(new deck.PolygonLayer({
     id: 's1-frame', data: [{ polygon: [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]] }], getPolygon: (d) => d.polygon,
     filled: false, stroked: true, getLineColor: [250, 204, 21, 200], lineWidthMinPixels: 1.5, getDashArray: [6, 4],
@@ -706,7 +715,7 @@ function s1Layers(theme, t) {
 
 function s1MarkLayers(theme, t) {
   if (!s1Visible(t)) return [];
-  const b = S1.bbox, time = S1.time_utc.slice(11, 16);
+  const S1 = s1Cur().d, b = S1.bbox, time = S1.time_utc.slice(11, 16);
   const lab = `Sentinel-1A 實際影像 ${time} UTC｜SAR 偵測 ${S1.detections}：對上 AIS ${S1.det_ais}、固定結構物 ${S1.det_static}、無 AIS ${S1.det_dark}`;
   return [
     new deck.ScatterplotLayer({
@@ -729,7 +738,8 @@ function s1MarkLayers(theme, t) {
 
 function jumpToS1() {
   const rel = s1Rel();
-  if (rel == null) { toast('Sentinel-1 實際影像只有 2023-06-01 13:53 UTC 這一景'); return; }
+  if (rel == null) { toast('這一天這個海域沒有 Sentinel-1 影像。有影像的是：南加州 6/1 13:53、丹麥 6/1 05:32、德州墨西哥灣 6/6 00:18（UTC）'); return; }
+  const S1 = s1Cur().d;
   if (s1Visible(state.t)) {
     // 正在看影像：關掉，回到按 S 之前的時間與視角
     s1Hidden = true;
@@ -746,7 +756,7 @@ function jumpToS1() {
   stopTour(); stopRescue(); setPlaying(false); setTime(rel);
   // 放大到影像剛好填滿可視範圍（地圖本身已扣掉面板與上下列，這裡只留一點邊）
   const b = S1.bbox;
-  map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 8, duration: 1200 });
+  map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: 76, bottom: 8, left: 8, right: 8 }, duration: 1200 });
   toast(`Sentinel-1A ${S1.time_utc.slice(11, 16)} UTC 實際影像：≥100 公尺的船 ${S1.by_size['≥100 公尺'].join('／')} 被 SAR 偵測到（再按 S 關閉）`);
 }
 
@@ -1368,7 +1378,7 @@ function renderMetrics() {
       `${md.days_improved}/${md.n_days} 天都較好；每天在真實航跡注入模擬異常，系統偵測到的比例：偏航 ${dk}/${dn}、訊號中斷 ${gk}/${gn}`;
   }
   const multi = Object.keys(AREA_VIEW).length > 1;
-  const area = multi ? `<div class="marea">${AREA_VIEW[state.area === 'gulf' ? 'gulf' : 'socal'].name}</div>` : '';
+  const area = multi ? `<div class="marea">${(AREA_VIEW[state.area] || AREA_VIEW.socal).name}</div>` : '';
   $('metrics-note').innerHTML = area + chips + `<details class="mnote"><summary>數字怎麼來的</summary>${detail}。</details>`;
 }
 
@@ -1695,7 +1705,8 @@ function simList() {
   // 這樣加入示範海域之前分享出去的 ?event=N 仍指向同一則事件
   const sim = D.alerts.filter((a) => a.sim && !a.area);
   return [...sim.filter((a) => a.type !== 'loiter'), ...sim.filter((a) => a.type === 'loiter'),
-    ...D.alerts.filter((a) => a.sim && a.area)]; // 第二個海域的事件排最後，原本分享的 ?event=N 不變
+    // 其他海域的事件依加入的順序排最後，原本分享的 ?event=N 不變
+    ...Object.keys(AREA_SHORT).flatMap((k) => D.alerts.filter((a) => a.sim && a.area === k))];
 }
 
 function linkParams() {
@@ -2219,7 +2230,7 @@ function bindControls() {
     else if (e.code === 'Escape') { stopRecording(); stopTour(); stopRescue(); state.selected = null; setFocus(null); updateUrl(); }
     else if (e.code === 'KeyR') (state.rescue ? stopRescue() : startRescue());
     else if (e.code === 'KeyV') (rec.on ? stopRecording() : startRecording());
-    else if (e.code === 'KeyS' && S1) jumpToS1();
+    else if (e.code === 'KeyS' && S1S.length) jumpToS1();
     else if (state.selected && ['Digit1', 'Digit2', 'Digit3'].includes(e.code))
       setReview(state.selected, ['yes', 'no', 'unsure'][Number(e.code.slice(-1)) - 1]);
   });
@@ -2229,19 +2240,24 @@ function bindControls() {
 // days.json 列出有哪些日期與各自的資料位置（6/1 在根目錄，其餘在 days/<日期>/）；沒有這個檔就只有一天
 let DAYS = null, CURRENT_DAY = null, DAY_BASE = '';
 
-// ---------- 第二個海域 ----------
-// 德州墨西哥灣（休士頓／加爾維斯敦外海）6/1，和南加州疊在同一張地圖、同一條時間軸上；只有這一天有資料。
-// 用同一套程式與參數（只在南加州調過）產生，見 README「第二個海域」。錄影模式只用南加州。
-const EXTRA_AREAS = [{ key: 'gulf', name: '德州墨西哥灣', day: '2023-06-01', path: 'areas/gulf/' }];
+// ---------- 其他海域 ----------
+// 德州墨西哥灣（休士頓／加爾維斯敦外海）6/1 與 6/6，和南加州疊在同一張地圖、同一條時間軸上；只有這兩天有資料。
+// 丹麥斯卡恩（卡特加特海峽北部）只有 6/1。
+// 用同一套程式與參數（只在南加州調過）產生，見 README「第二個海域」「第三個海域」。錄影模式只用南加州。
+const EXTRA_AREAS = [
+  { key: 'gulf', name: '德州墨西哥灣', day: '2023-06-01', path: 'areas/gulf/' },
+  { key: 'gulf', name: '德州墨西哥灣', day: '2023-06-06', path: 'areas/gulf/2023-06-06/', s1: true }, // 6/1 沒有 Sentinel-1 影像，最近一次過頂是 6/6
+  { key: 'denmark', name: '丹麥斯卡恩', day: '2023-06-01', path: 'areas/denmark/', s1: true }, // 丹麥海事局的公開 AIS；影像 6/1 05:32
+];
 const AREA_VIEW = {}; // key → { name, bounds, source }
-const AREA_SHORT = { socal: '南加州', gulf: '德州' };
+const AREA_SHORT = { socal: '南加州', gulf: '德州', denmark: '丹麥' };
 const VESSEL_BASE = new Map(); // 第二個海域的船：單船預測檔放在那個海域的資料夾
 
 const areaStats = (d) => ({ metrics: d.metrics, multiday: d.meta.multiday, coverage90: d.meta.coverage90 });
 
 function fetchExtraAreas() {
-  // 第二個海域在背景下載：南加州先顯示，墨西哥灣（約 14 MB）下載好再加進地圖
-  // 誤差面板的數字依目前看的海域切換（兩地時顯示南加州）
+  // 其他海域在背景下載：南加州先顯示，其他的（各約 14 MB）下載好再加進地圖
+  // 誤差面板的數字依目前看的海域切換（全部時顯示南加州）
   AREA_VIEW.socal = { name: '南加州', bounds: D.meta.bounds, source: D.meta.source, ...areaStats(D),
     vessels: Object.keys(D.vessels || {}).length || D.meta.vessels };
   if (new URLSearchParams(location.search).get('record')) return Promise.resolve([]); // 錄影只用南加州
@@ -2274,6 +2290,13 @@ function mergeArea(A, G) {
   D.meta.maskBounds = [Math.min(b[0], g[0]), Math.min(b[1], g[1]), Math.max(b[2], g[2]), Math.max(b[3], g[3])];
 }
 
+function welcomeAreas() {
+  // 歡迎畫面列出這一天有的其他海域
+  const xs = Object.keys(AREA_VIEW).filter((k) => k !== 'socal');
+  $('w-gulf').classList.toggle('hidden', !xs.length);
+  $('w-areas').innerHTML = xs.map((k) => `<b>${AREA_VIEW[k].name}</b>（${AREA_VIEW[k].vessels.toLocaleString('en-US')} 艘）`).join('、');
+}
+
 function afterExtraAreas() {
   // 合併完：重建船舶清單、陸地遮罩（範圍變大了）、警示列表與海域切換鈕
   if (Object.keys(AREA_VIEW).length < 2) return;
@@ -2282,7 +2305,7 @@ function afterExtraAreas() {
   tripMmsi = new Set(D.trips.map((d) => d.m));
   seaMaskCache = null;
   $('scrub').max = D.meta.duration;
-  if (AREA_VIEW.gulf) { $('w-gulf').classList.remove('hidden'); $('w-gulf-n').textContent = AREA_VIEW.gulf.vessels.toLocaleString('en-US'); }
+  welcomeAreas();
   setupAreaSwitch(); // 預設停在南加州：列表只列南加州的警示
 }
 
@@ -2290,10 +2313,10 @@ function urlNeedsExtra() {
   // 分享連結直接指到第二個海域（海域、事件編號或船）時，要等它下載完才能開
   const p = new URLSearchParams(location.search);
   const ev = Number(p.get('event')), m = Number(p.get('mmsi'));
-  return ['gulf', 'both'].includes(p.get('area')) || (ev > 0 && !simList()[ev - 1]) || (m > 0 && !tripMmsi.has(m));
+  return p.get('area') === 'both' || EXTRA_AREAS.some((a) => a.key === p.get('area')) || (ev > 0 && !simList()[ev - 1]) || (m > 0 && !tripMmsi.has(m));
 }
 
-// 目前看的海域：警示列表、時間軸與統計只算這個海域（「兩地」全部都算）
+// 目前看的海域：警示列表、時間軸與統計只算這個海域（「全部」都算）
 function inArea(x) {
   return !state.area || state.area === 'both' || (x.area || 'socal') === state.area;
 }
@@ -2357,6 +2380,8 @@ function setArea(k) {
 function setupAreaSwitch() {
   if (Object.keys(AREA_VIEW).length < 2) return;
   $('area-switch').classList.remove('hidden');
+  document.querySelectorAll('#area-switch button').forEach((el) => // 這一天沒有資料的海域不列
+    el.classList.toggle('hidden', el.dataset.area !== 'both' && !AREA_VIEW[el.dataset.area]));
   $('area-switch').onclick = (e) => { const k = e.target.dataset?.area; if (k) flyArea(k); };
   document.querySelector('#area-switch [data-area="socal"]').classList.add('on');
   state.area = 'socal';
@@ -2427,7 +2452,8 @@ async function main() {
   const extraP = fetchExtraAreas();
   SAT = await fetch('satellite.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
   SARD = await fetch('sar.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
-  S1 = await fetch('s1.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  S1S = (await Promise.all([['', 'socal'], ...EXTRA_AREAS.filter((a) => a.s1).map((a) => [a.path, a.key])].map(([base, area]) =>
+    fetch(`${base}s1.json`).then((r) => (r.ok ? r.json() : null)).then((d) => d && { d, base, area, img: null }).catch(() => null)))).filter(Boolean);
   t0ms = Date.parse(D.meta.t0);
   D.trips.forEach(decodeTrip);
   Object.values(D.preds || {}).forEach(decodeTimes);
@@ -2450,7 +2476,7 @@ async function main() {
   // 清理後的船舶總數（與構想書一致）；地圖上只畫航跡夠長、能做預測的船
   // 合併第二個海域之前的南加州船數（D.vessels 合併後兩地都有）
   $('w-vessels').textContent = (AREA_VIEW.socal?.vessels || Object.keys(D.vessels || {}).length || D.meta.vessels).toLocaleString('en-US');
-  if (AREA_VIEW.gulf) { $('w-gulf').classList.remove('hidden'); $('w-gulf-n').textContent = AREA_VIEW.gulf.vessels.toLocaleString('en-US'); }
+  welcomeAreas();
   $('legend-cov').textContent = coverageText();
   if (!D.meta.horizons.includes(60)) $('max-h').closest('label').classList.add('hidden'); // 舊資料沒有 60 分鐘
   showVersion();
@@ -2497,7 +2523,7 @@ async function main() {
   const mergeAll = (list) => { for (const [A, G] of list) mergeArea(A, G); afterExtraAreas(); };
   const wait = urlNeedsExtra();
   if (wait) {
-    $('loading-text').textContent = '載入第二個海域…';
+    $('loading-text').textContent = '載入其他海域…';
     mergeAll(await extraP);
   }
   $('loading').remove();
