@@ -470,6 +470,8 @@ function sarLayers(theme) {
 // ---------- 衛星通訊下傳：把警示壓成 Iridium SBD 短訊（satcom.js，與 seaeye/satcom.py 同格式） ----------
 // 外海沒有行動網路，警示要經衛星送到巡護船、救援船。展示時用 ntfy 手機推播代替衛星下傳。
 const NTFY_KEY = 'seaeye-ntfy';
+// ntfy.sh 會擋掉網頁直接發送（403），要由本機程式（serve.py 的 /api/push）代送，所以公開網站不放推播鈕
+const CAN_PUSH = ['127.0.0.1', 'localhost'].includes(location.hostname);
 const SBD_TYPE = { deviation: '偏航', ais_gap: '疑似關閉AIS', loiter: '異常滯留' };
 
 function sbdRecord(a) {
@@ -500,8 +502,9 @@ function sbdHtml(a) {
   const topic = ntfyTopic();
   return `<div class="a-sbd"><div>📡 衛星短訊 <b>${bytes.length} 位元組</b>（Iridium SBD 下行一則上限 270）` +
     `｜JSON 要 ${new TextEncoder().encode(JSON.stringify(a)).length} 位元組</div>` +
-    `<code>${hex}</code><div class="sbd-row"><button class="sbd-push">推播到手機</button>` +
-    `<span class="sbd-topic">${topic ? `ntfy 主題：${esc(topic)}` : '第一次推播時設定 ntfy 主題'}</span></div></div>`;
+    `<code>${hex}</code><div class="sbd-row">` + (CAN_PUSH ? '<button class="sbd-push">推播到手機</button>' +
+    `<span class="sbd-topic">${topic ? `ntfy 主題：${esc(topic)}` : '第一次推播時設定 ntfy 主題'}</span>`
+      : '<span class="sbd-topic">手機推播請用本機版儀表板</span>') + '</div></div>';
 }
 
 function ntfyTopic() {
@@ -520,14 +523,14 @@ async function sbdPush(a, btn) {
   btn.disabled = true;
   btn.textContent = '傳送中…';
   try {
-    const res = await fetch('https://ntfy.sh/', {
-      method: 'POST',
-      body: JSON.stringify({ topic, title: `海眼衛星短訊（${bytes.length} 位元組）`, message: sbdText(a, r) + '\n' + SBD.hex(bytes), tags: ['satellite'],
+    const res = await fetch('/api/push', {
+      method: 'POST', headers: { 'X-SeaEye': '1' },
+      body: JSON.stringify({ topic, title: `海眼衛星短訊（${bytes.length} 位元組）`, message: sbdText(a, r) + '\n' + SBD.hex(bytes),
         priority: r.high ? 4 : 3 }),
     });
-    btn.textContent = res.ok ? '已推播 ✓' : `失敗（${res.status}）`;
+    btn.textContent = res.ok ? '已推播 ✓' : `失敗：${(await res.json()).error}`;
   } catch (e) {
-    btn.textContent = '失敗（離線？）';
+    btn.textContent = '失敗：本機程式沒有回應';
   }
   setTimeout(() => { btn.disabled = false; btn.textContent = '推播到手機'; renderAlertList(true); }, 2500);
 }
@@ -1262,7 +1265,7 @@ function weightChart(d, t) {
 let focusPushKey = '';
 function updateFocusPush() {
   const box = $('focus-push'), a = state.selected;
-  const on = !!(window.SBD && a && a.m === state.focus);
+  const on = !!(CAN_PUSH && window.SBD && a && a.m === state.focus);
   const topic = on ? ntfyTopic() : '';
   const key = on ? `${a.type}|${a.m}|${a.td}|${topic}` : '';
   if (key === focusPushKey) return;
