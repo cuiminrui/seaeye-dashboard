@@ -662,6 +662,25 @@ function seaMask() {
   return seaMaskCache;
 }
 
+// 航跡只畫最近 30 分鐘，所以只把目前這半小時用得到的片段交給顯示卡；
+// 三個海域整天的航跡一起送，每一格都要重算幾十萬個點，切換海域時會掉到每秒十幾格
+const TRAIL_CHUNK_S = 1800;
+let trailCache = { src: null, k: null, data: [] };
+function trailData(src, t) {
+  const k = Math.floor(t / TRAIL_CHUNK_S);
+  if (trailCache.src === src && trailCache.k === k) return trailCache.data;
+  const from = k * TRAIL_CHUNK_S - TRAIL_S, to = (k + 1) * TRAIL_CHUNK_S;
+  const data = [];
+  for (const trip of src) {
+    const ts = trip.t;
+    if (ts[0] > to || ts[ts.length - 1] < from) continue;
+    const a = Math.max(0, lowerBound(ts, from)), b = Math.min(ts.length, lowerBound(ts, to) + 2);
+    if (b - a >= 2) data.push({ trip, p: trip.p.slice(a, b), t: ts.slice(a, b) });
+  }
+  trailCache = { src, k, data };
+  return data;
+}
+
 let zoneCache = null;
 function zoneData() {
   // 每個外環一筆；標籤放在海域檔指定的位置，沒指定就放頂點的平均位置
@@ -848,9 +867,9 @@ function layers() {
       updateTriggers: { getBackgroundColor: theme.key },
     }),
     new deck.TripsLayer({
-      id: 'trails', data: tripData, currentTime: t, trailLength: TRAIL_S, fadeTrail: true,
+      id: 'trails', data: trailData(tripData, t), currentTime: t, trailLength: TRAIL_S, fadeTrail: true,
       getPath: (d) => d.p, getTimestamps: (d) => d.t,
-      getColor: (d) => vesselColor(d, theme),
+      getColor: (d) => vesselColor(d.trip, theme),
       widthMinPixels: 2, opacity: 0.75, capRounded: true, jointRounded: true,
       updateTriggers: { getColor: theme.key },
     }),
@@ -863,11 +882,11 @@ function layers() {
       id: 'past-gaps', data: pastGaps, getSourcePosition: (d) => d.predicted, getTargetPosition: (d) => d.actual,
       getColor: [...COLOR.pred, 140], getWidth: 1, widthUnits: 'pixels',
     }),
-    // 海面遮罩（範圍外框挖掉陸地）：不確定扇形只畫在海上
-    new deck.PolygonLayer({
+    // 海面遮罩（範圍外框挖掉陸地）：不確定扇形只畫在海上；沒有扇形時不畫，省下每格一次遮罩繪製
+    cones.length > 0 && new deck.PolygonLayer({
       id: 'sea-mask', data: seaMask(), getPolygon: (d) => d.polygon, operation: 'mask',
     }),
-    new deck.PolygonLayer({
+    cones.length > 0 && new deck.PolygonLayer({
       id: 'cones', data: cones, getPolygon: (d) => d.polygon,
       ...(MASK_EXT && D.land?.length ? { extensions: [MASK_EXT], maskId: 'sea-mask' } : {}),
       getFillColor: (d) => [...COLOR.pred, d.focus ? 55 : 30],
@@ -1023,7 +1042,7 @@ function layers() {
       getLineColor: [255, 255, 255], lineWidthMinPixels: 2,
     }),
     new deck.TextLayer({
-      id: 'rescue-labels', data: rescue.labels, getPosition: (d) => d.pos, getText: (d) => d.text,
+      id: 'rescue-dispatch-labels', data: rescue.labels, getPosition: (d) => d.pos, getText: (d) => d.text,
       getColor: (d) => d.color, getSize: 14, getPixelOffset: (d) => d.offset || [0, 0],
       fontFamily: CJK_FONT, fontWeight: 700, characterSet: 'auto',
       background: true, getBackgroundColor: theme.labelBg, backgroundPadding: [5, 2],
@@ -2149,8 +2168,20 @@ function recTick(now) {
   if (e >= s.dur) nextScene();
 }
 
+// 圖層重建（算兩千多艘船的位置並上傳顯示卡）很貴，地圖移動時 deck.gl 會自己跟著動，不必每格重建。
+// 切換海域的飛行途中完全不重建、時間也先停，畫面才會順。其他時候跨過縮放門檻就立刻重建
+// 飛行途中只留這些；預測線、標籤在那個尺度看不清楚，抵達後再補上
+const GLIDE_LAYERS = new Set(['area-boxes', 'area-names', 'trails', 'vessel-outline', 'vessels']);
+let glide = false, takeoff = false, lastBuild = 0, lastZoomKey = '', built = [];
+function buildEvery() {
+  if (glide) return Infinity;
+  if (rec.on) return 0;
+  return !map.isMoving() && (state.playing || state.rescue) ? 40 : 100;
+}
+
 function frame(now) {
-  if (lastFrame !== null && state.playing) {
+  if (glide && !takeoff && !map.isMoving()) { glide = false; lastZoomKey = ''; } // 抵達：補回全部圖層
+  if (lastFrame !== null && state.playing && !glide) {
     setTime(state.t + ((now - lastFrame) / 1000) * state.speed);
     if (state.t >= D.meta.duration) setPlaying(false);
   }
@@ -2168,8 +2199,21 @@ function frame(now) {
     }
   }
   lastFrame = now;
-  overlay.setProps({ layers: layers() });
-  renderAlertList(false);
+  const z = map.getZoom(), zoomKey = `${z >= 6.5}${z >= GLYPH_ZOOM}${z >= 9}${z >= 9.5}`;
+  if (now - lastBuild >= buildEvery() || (glide ? lastZoomKey !== 'glide' : zoomKey !== lastZoomKey)) {
+    lastBuild = now;
+    lastZoomKey = glide ? 'glide' : zoomKey;
+    built = layers().filter((l) => l && (!glide || GLIDE_LAYERS.has(l.id)));
+    overlay.setProps({ layers: built });
+    renderAlertList(false);
+  } else if (glide) {
+    // 飛行中只改船的縮放倍率，資料不動、不重新上傳
+    const sizeScale = shipScale();
+    if (built.some((l) => l.constructor.layerName === 'IconLayer' && l.props.sizeScale !== sizeScale)) {
+      built = built.map((l) => (l.constructor.layerName === 'IconLayer' ? l.clone({ sizeScale }) : l));
+      overlay.setProps({ layers: built });
+    }
+  }
   requestAnimationFrame(frame);
 }
 
@@ -2347,7 +2391,7 @@ function inArea(x) {
 
 function areaLayers(theme) {
   const keys = Object.keys(AREA_VIEW);
-  if (keys.length < 2 || map.getZoom() >= 6.5) return [];
+  if (keys.length < 2 || (map.getZoom() >= 6.5 && !glide)) return [];
   const data = keys.map((k) => {
     const [x0, y0, x1, y1] = AREA_VIEW[k].bounds;
     return { k, name: AREA_VIEW[k].name, path: [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], top: [(x0 + x1) / 2, y1] };
@@ -2373,10 +2417,23 @@ function areaBounds(k) {
     Math.max(...bs.map((b) => b[2])), Math.max(...bs.map((b) => b[3]))];
 }
 
+let flyId = 0;
+const easeInOut = (x) => (x < 0.5 ? 4 * x ** 3 : 1 - (2 - 2 * x) ** 3 / 2);
+
 function flyArea(k, instant) {
   const b = areaBounds(k);
-  map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 20, duration: instant ? 0 : 2500 }); // 地圖本身已扣掉面板的 padding
+  const go = (duration) => map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 20, duration, easing: easeInOut }); // 地圖本身已扣掉面板的 padding
+  const id = ++flyId; // 連點時只飛最後一個
   setArea(k);
+  if (instant) { glide = takeoff = false; go(0); return; }
+  glide = takeoff = true; // 停頓時就先換成精簡的圖層
+  // 先讓清單與統計換完、畫面靜下來，再起飛，第一格才不會跳
+  setTimeout(() => {
+    if (id !== flyId) return;
+    takeoff = false;
+    go(2600);
+    glide = true;
+  }, 250);
 }
 
 function ensureArea(x) {
@@ -2531,6 +2588,9 @@ async function main() {
     },
   });
   map.addControl(overlay);
+  // 切換海域途中若改飛別處（點警示、救援示範）或手動拖曳，立刻恢復正常畫面
+  map.on('movestart', () => { if (takeoff) { flyId++; glide = takeoff = false; lastZoomKey = ''; } });
+  map.on('moveend', () => { if (!takeoff && glide) { glide = false; lastZoomKey = ''; } });
   // 連點兩下船是「只看這艘」，不要同時放大地圖
   map.on('dblclick', (e) => {
     if (overlay.pickObject({ x: e.point.x, y: e.point.y, layerIds: ['vessels', 'alert-rings'] })) e.preventDefault();

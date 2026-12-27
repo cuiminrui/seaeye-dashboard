@@ -39,7 +39,6 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
   background: var(--glass);
   border: 1px solid var(--line);
   border-radius: 12px;
-  backdrop-filter: blur(8px);
   z-index: 2;
 }
 .muted { color: var(--muted); font-weight: 400; }
