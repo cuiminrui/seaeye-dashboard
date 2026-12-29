@@ -2600,9 +2600,16 @@ async function main() {
   refresh();
   bindControls();
   // 標題列在筆電寬度會排成兩行：資料來源、船舶卡片、提示訊息都要跟著往下（CSS 變數 --below-top）
-  new ResizeObserver(() => {
-    document.documentElement.style.setProperty('--below-top', `${Math.round($('topbar').getBoundingClientRect().bottom)}px`);
-  }).observe($('topbar'));
+  // 卡片底部也不能壓到播放列（--controls-top）
+  const placeCards = () => {
+    const css = document.documentElement.style, c = $('controls').getBoundingClientRect();
+    css.setProperty('--below-top', `${Math.round($('topbar').getBoundingClientRect().bottom)}px`);
+    css.setProperty('--controls-top', `${Math.round(c.height ? c.top : innerHeight - 100)}px`);
+  };
+  const cardObserver = new ResizeObserver(placeCards);
+  cardObserver.observe($('topbar'));
+  cardObserver.observe($('controls'));
+  addEventListener('resize', placeCards);
   setTime(0);
   const mergeAll = (list) => { for (const [A, G] of list) mergeArea(A, G); afterExtraAreas(); };
   const wait = urlNeedsExtra();
