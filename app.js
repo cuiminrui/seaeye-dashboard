@@ -650,15 +650,15 @@ function pendingText(a, t) {
 
 let seaMaskCache = null;
 function seaMask() {
-  // 一個大外框（資料範圍再往外 3 度），陸地外環當成洞
-  if (!seaMaskCache) {
-    const [x0, y0, x1, y1] = D.meta.maskBounds || D.meta.bounds, m = 3;
+  // 每個海域一個外框（資料範圍再往外 3 度），該海域的陸地外環當成洞；被陸地圍住的水域另外補回來
+  if (!seaMaskCache) seaMaskCache = [{ bounds: D.meta.bounds, land: D.land, water: D.water }, ...(D.areaLand || [])].flatMap((A) => {
+    const [x0, y0, x1, y1] = A.bounds, m = 3;
     const outer = [[x0 - m, y0 - m], [x1 + m, y0 - m], [x1 + m, y1 + m], [x0 - m, y1 + m], [x0 - m, y0 - m]];
     // 重複的洞會讓三角化失敗、整片遮罩失效（舊版匯出的資料可能有重複的小島）
     const seen = new Set();
-    const holes = (D.land || []).filter((r) => { const k = JSON.stringify(r); return !seen.has(k) && seen.add(k); });
-    seaMaskCache = holes.length ? [{ polygon: [outer, ...holes] }] : [];
-  }
+    const holes = (A.land || []).filter((r) => { const k = JSON.stringify(r); return !seen.has(k) && seen.add(k); });
+    return [{ polygon: [outer, ...holes] }, ...(A.water || []).map((r) => ({ polygon: [r] }))];
+  });
   return seaMaskCache;
 }
 
@@ -888,7 +888,7 @@ function layers() {
     }),
     cones.length > 0 && new deck.PolygonLayer({
       id: 'cones', data: cones, getPolygon: (d) => d.polygon,
-      ...(MASK_EXT && D.land?.length ? { extensions: [MASK_EXT], maskId: 'sea-mask' } : {}),
+      ...(MASK_EXT ? { extensions: [MASK_EXT], maskId: 'sea-mask' } : {}),
       getFillColor: (d) => [...COLOR.pred, d.focus ? 55 : 30],
       getLineColor: (d) => [...COLOR.pred, d.focus ? 160 : 70], lineWidthMinPixels: 1,
     }),
@@ -2354,8 +2354,8 @@ function mergeArea(A, G) {
   D.alerts = [...D.alerts, ...G.alerts].sort((a, b) => a.td - b.td);
   D.gaps = [...(D.gaps || []), ...(G.gaps || []).map((g) => ({ ...g, area: A.key }))];
   D.meta.duration = Math.max(D.meta.duration, G.meta.duration);
-  const b = D.meta.maskBounds || D.meta.bounds, g = G.meta.bounds;
-  D.meta.maskBounds = [Math.min(b[0], g[0]), Math.min(b[1], g[1]), Math.max(b[2], g[2]), Math.max(b[3], g[3])];
+  // 各海域的陸地分開留著，不確定扇形的海面遮罩要用（只併航跡不併陸地，扇形就會畫到岸上）
+  D.areaLand = [...(D.areaLand || []), { bounds: G.meta.bounds, land: G.land, water: G.water }];
 }
 
 function welcomeAreas() {
