@@ -1181,7 +1181,7 @@ function renderRescueCard() {
       `<div>最晚抵達：<b>${Math.round(cur.max_min)}</b> 分 對 <b>${Math.round(h.max_min)}</b> 分</div></div>`;
     html += `<p class="note">救援船不論當下航速都可出動，出動航速假設為 ${W.speed_kn} 節（實際依船而異）；兩者都用最佳指派。` +
       `全天有 ${W.scenarios} 個情境附近有待命救援船，平均總抵達時間 ${W.total_min_without} → ${W.total_min} 分` +
-      `（少 ${W.total_saving_pct}%），${Math.round(W.rescue_assignment_share * 100)}% 的派遣由救援船擔任。</p>`;
+      `（少 ${W.total_saving_pct}%），${Math.round(W.rescue_assignment_share * 100)}% 的派遣由救援船擔任。沒有算集合與出港的時間。</p>`;
   } else if (m === 'bottleneck') {
     const B = S.bottleneck, same = Math.abs(cur.max_min - h.max_min) < 0.05;
     html += '<div class="r-compare">' +
@@ -1196,7 +1196,7 @@ function renderRescueCard() {
       `<div>總抵達時間：最佳指派 <b>${Math.round(h.total_min)}</b> 分，最近的船先去 <b>${Math.round(g.total_min)}</b> 分` +
       `（少 ${less(h.total_min, g.total_min)}%）</div>` +
       `<div>最晚抵達：<b>${Math.round(h.max_min)}</b> 分 對 <b>${Math.round(g.max_min)}</b> 分</div></div>`;
-    html += '<p class="note">航線是海陸網格上的最短路徑（Dijkstra，避開陸地與島嶼），航速取各船當下航速（8～20 節）。' +
+    html += '<p class="note">航線是海陸網格上的最短路徑（Dijkstra，避開陸地與島嶼，再拉直），候選是 50 公里內所有航行中的船，航速取各船當下航速（8～20 節）。' +
       `全天 ${S.scenarios} 個模擬情境中，最佳指派平均省 ${S.total_saving_pct}% 總抵達時間，` +
       `${Math.round(S.improved_share * 100)}% 的情境有改善；但有 ${Math.round(S.max_worse_share * 100)}% 的情境，` +
       '最晚抵達的船反而較慢，這是只最佳化總時間的取捨。</p>';
@@ -2309,14 +2309,17 @@ function bindControls() {
 let DAYS = null, CURRENT_DAY = null, DAY_BASE = '';
 
 // ---------- 其他海域 ----------
-// 德州墨西哥灣（休士頓／加爾維斯敦外海）6/1 與 6/6，和南加州疊在同一張地圖、同一條時間軸上；只有這兩天有資料。
-// 丹麥斯卡恩（卡特加特海峽北部）只有 6/1。
+// 德州墨西哥灣（休士頓／加爾維斯敦外海）與丹麥斯卡恩（卡特加特海峽北部），6/1～6/7 每天都有，
+// 和同一天的南加州疊在同一張地圖、同一條時間軸上。6/1 在 areas/<海域>/，其餘在 areas/<海域>/<日期>/。
 // 用同一套程式與參數（只在南加州調過）產生，見 README「第二個海域」「第三個海域」。錄影模式只用南加州。
+// s1：有 Sentinel-1 影像的那一天（丹麥 6/1 05:32；德州 6/1 沒有影像，最近一次過頂是 6/6）
 const EXTRA_AREAS = [
-  { key: 'gulf', name: '德州墨西哥灣', day: '2023-06-01', path: 'areas/gulf/' },
-  { key: 'gulf', name: '德州墨西哥灣', day: '2023-06-06', path: 'areas/gulf/2023-06-06/', s1: true }, // 6/1 沒有 Sentinel-1 影像，最近一次過頂是 6/6
-  { key: 'denmark', name: '丹麥斯卡恩', day: '2023-06-01', path: 'areas/denmark/', s1: true }, // 丹麥海事局的公開 AIS；影像 6/1 05:32
-];
+  { key: 'gulf', name: '德州墨西哥灣', s1: '2023-06-06' },
+  { key: 'denmark', name: '丹麥斯卡恩', s1: '2023-06-01' }, // 丹麥海事局的公開 AIS
+].flatMap((a) => ['01', '02', '03', '04', '05', '06', '07'].map((n) => {
+  const day = `2023-06-${n}`;
+  return { ...a, day, path: `areas/${a.key}/${n === '01' ? '' : `${day}/`}`, s1: a.s1 === day };
+}));
 const AREA_VIEW = {}; // key → { name, bounds, source }
 const AREA_SHORT = { socal: '南加州', gulf: '德州', denmark: '丹麥' };
 const VESSEL_BASE = new Map(); // 第二個海域的船：單船預測檔放在那個海域的資料夾
@@ -2324,7 +2327,7 @@ const VESSEL_BASE = new Map(); // 第二個海域的船：單船預測檔放在�
 const areaStats = (d) => ({ metrics: d.metrics, multiday: d.meta.multiday, coverage90: d.meta.coverage90 });
 
 function fetchExtraAreas() {
-  // 其他海域在背景下載：南加州先顯示，其他的（各約 14 MB）下載好再加進地圖
+  // 其他海域在背景下載：南加州先顯示，其他的（德州約 12 MB、丹麥約 7 MB）下載好再加進地圖
   // 誤差面板的數字依目前看的海域切換（全部時顯示南加州）
   AREA_VIEW.socal = { name: '南加州', bounds: D.meta.bounds, source: D.meta.source, ...areaStats(D),
     vessels: Object.keys(D.vessels || {}).length || D.meta.vessels };
