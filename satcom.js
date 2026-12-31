@@ -65,6 +65,38 @@
     return Uint8Array.from(body);
   };
 
+  // 位元組 → [警示]，與 satcom.py 的 decode() 相同；收端（receiver.html）用。CRC 不符、格式不對、長度不足都丟例外。
+  // 每則另附 at：[開始, 結束)，在訊息中的位置（標示欄位用）
+  SBD.decode = function (input) {
+    const m = Uint8Array.from(input);
+    const uint = (p, n) => { let v = 0; for (let i = 0; i < n; i++) v = v * 256 + m[p + i]; return v; };
+    const i24 = (p) => { const v = uint(p, 3); return (v >= 0x800000 ? v - 0x1000000 : v) / 1e4; };
+    if (m.length < 6 || uint(m.length - 2, 2) !== crc16(m.subarray(0, -2))) throw new Error('CRC 錯誤：訊息傳輸有誤');
+    if (m[0] !== 0x53 || m[1] !== 0x45 || m[2] !== 1) throw new Error('不是海眼的訊息格式');
+    const out = [], end = m.length - 2;
+    let p = 4;
+    for (let k = 0; k < m[3]; k++) {
+      const start = p, f = m[p];
+      if (p + 19 > end || p + (f & 8 ? 30 : 19) > end || !SBD.TYPES[f >> 5]) throw new Error('訊息內容不完整');
+      const a = {
+        type: SBD.TYPES[f >> 5], high: !!(f & 16), simulated: !!(f & 4), receiver_outage: !!(f & 2),
+        mmsi: uint(p + 1, 4), t: uint(p + 5, 4), lat: i24(p + 9), lon: i24(p + 12), risk: m[p + 15],
+        cls: SBD.CLASSES[m[p + 16]] || 'unknown', sog: m[p + 17] === 255 ? null : m[p + 17] / 2, cog: (m[p + 18] * 360) / 256,
+      };
+      p += 19;
+      if (f & 8) {
+        const sat = SBD.SATS[m[p + 10]];
+        if (sat === undefined) throw new Error('訊息內容不完整');
+        a.sar = { lat: i24(p), lon: i24(p + 3), r_m: uint(p + 6, 2) * 10, wait_min: uint(p + 8, 2), sat };
+        p += 11;
+      }
+      a.at = [start, p];
+      out.push(a);
+    }
+    if (p !== end) throw new Error('訊息長度不符');
+    return out;
+  };
+
   SBD.hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(' ');
   SBD.crc16 = crc16;
   root.SBD = SBD;

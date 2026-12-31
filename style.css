@@ -440,3 +440,23 @@ body.recording.rec-panel #panel { display: block; }
   #welcome .w-card { padding: 20px; }
   #welcome ul { font-size: 13.5px; }
 }
+
+/* ---------- 12/31：船端收訊畫面、事件報告按鈕、55 吋電視的字級 ---------- */
+#receiver { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: rgba(10, 29, 48, 0.62); }
+#receiver .phone { width: min(394px, 94vw); height: min(780px, calc(100vh - 80px)); padding: 9px; border-radius: 40px; background: #0b1220; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45); }
+#receiver iframe { width: 100%; height: 100%; border: 0; border-radius: 32px; background: #0a1d30; }
+#receiver button, .sbd-ship, .a-report { font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 6px; cursor: pointer; border: 1px solid var(--line); background: var(--glass); color: var(--text); }
+.a-report { width: 100%; margin-top: 6px; padding: 6px 12px; border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.sbd-ship { flex: none; font-size: 12px; padding: 2px 10px; }
+@media (min-width: 1500px) {
+  :root { --panel-w: 430px; }
+  .kpi-value { font-size: 32px; }
+  .kpi-label, .a-risk, .a-sbd, .note, .mstats span { font-size: 13px; }
+  #panel h2, .a-head { font-size: 16px; }
+  .a-body, .plain, .mbar, .chip, .a-sar, #legend { font-size: 14.5px; }
+  #focus, #rescue { width: 370px; font-size: 14.5px; }
+  .sub { font-size: 17px; }
+  #area-switch button, .icon-btn, #search { font-size: 14.5px; }
+}
+
+@media (max-width: 700px) { .search-wrap { flex: 1 1 100%; } } /* 多了「臺灣」按鈕後，手機上的搜尋框自己一行 */

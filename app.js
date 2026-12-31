@@ -410,12 +410,12 @@ const sarCache = new Map();
 
 function sarSuggestion(a) {
   // 警示發出（a.td）之後的第一次 SAR 可取像時段；圓心 = 最後位置 + α × 直線外推位移，半徑 = 比例 × 航程
-  if (!SARD || !a || a.type !== 'ais_gap' || a.area) return null; // 取像時段是從南加州範圍中心算的
+  if (!SARD || !a || a.type !== 'ais_gap' || (a.area && !D.areaSar?.[a.area])) return null; // 取像時段要從該海域的位置算，目前有南加州與臺灣
   if (sarCache.has(a)) return sarCache.get(a);
   let res = null;
   const trip = D.trips.find((d) => d.m === a.m && d.t[0] <= a.ts && a.ts <= d.t[d.t.length - 1]);
   const at = trip && positionAt(trip, a.ts);
-  const opp = SARD.opportunities[D.meta.t0.slice(0, 10)];
+  const opp = a.area ? D.areaSar[a.area] : SARD.opportunities[D.meta.t0.slice(0, 10)];
   const w = opp && opp.find((o) => o[0] >= a.td);
   if (at && w && (at.sog ?? 0) >= 1) {
     const m = SARD.model[SARD.groups[trip.cls] || 'other'] || SARD.model.other;
@@ -502,13 +502,25 @@ function sbdHtml(a) {
   const topic = ntfyTopic();
   return `<div class="a-sbd"><div>📡 衛星短訊 <b>${bytes.length} 位元組</b>（Iridium SBD 下行一則上限 270）` +
     `｜JSON 要 ${new TextEncoder().encode(JSON.stringify(a)).length} 位元組</div>` +
-    `<code>${hex}</code><div class="sbd-row">` + (CAN_PUSH ? '<button class="sbd-push">推播到手機</button>' +
+    `<code>${hex}</code><div class="sbd-row"><button class="sbd-ship">船端畫面</button>` + (CAN_PUSH ? '<button class="sbd-push">推播到手機</button>' +
     `<span class="sbd-topic">${topic ? `ntfy 主題：${esc(topic)}` : '第一次推播時設定 ntfy 主題'}</span>`
       : '<span class="sbd-topic">手機推播請用本機版儀表板</span>') + '</div></div>';
 }
 
 function ntfyTopic() {
   return new URLSearchParams(location.search).get('ntfy') || storeGet(NTFY_KEY) || '';
+}
+
+// 船端收訊畫面：手機框裡開 receiver.html，只把短訊的位元組交給它，由它自己解碼
+const RECEIVER_URL = 'https://cuiminrui.github.io/seaeye-dashboard/receiver.html';
+const sbdHash = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+
+function showReceiver(a) {
+  const box = $('receiver');
+  if (!a) { box.classList.add('hidden'); $('receiver-frame').removeAttribute('src'); return; }
+  setPlaying(false);
+  $('receiver-frame').src = `receiver.html#${sbdHash(SBD.encode([sbdRecord(a)]))}`;
+  box.classList.remove('hidden');
 }
 
 async function sbdPush(a, btn) {
@@ -526,7 +538,7 @@ async function sbdPush(a, btn) {
     const res = await fetch('/api/push', {
       method: 'POST', headers: { 'X-SeaEye': '1' },
       body: JSON.stringify({ topic, title: `海眼衛星短訊（${bytes.length} 位元組）`, message: sbdText(a, r) + '\n' + SBD.hex(bytes),
-        priority: r.high ? 4 : 3 }),
+        priority: r.high ? 4 : 3, click: `${RECEIVER_URL}#${sbdHash(bytes)}` }),
     });
     btn.textContent = res.ok ? '已推播 ✓' : `失敗：${(await res.json()).error}`;
   } catch (e) {
@@ -634,7 +646,7 @@ function describe(a, t = state.t) {
   if (a.type === 'ais_gap')
     return context(a) + `訊號中斷 ${Math.round(d.gap_min)} 分鐘後恢復；中斷期間附近 ${d.neighbor_reports} 筆他船回報` +
       (d.likely_intentional ? '，該處有訊號涵蓋，疑似刻意關閉' : '') + outage;
-  if (a.type === 'loiter') return `於「${d.zone}」低速停留 ${Math.round(d.duration_min)} 分鐘`;
+  if (a.type === 'loiter') return `於「${d.zone}」低速停留 ` + (t < a.te ? `${Math.floor((t - a.ts) / 60)} 分鐘（持續中）` : `${Math.round(d.duration_min)} 分鐘`);
   return '';
 }
 
@@ -696,7 +708,7 @@ function zoneData() {
 // ---------- Sentinel-1 實際影像 ----------
 // 取像前後 S1_WINDOW 秒內顯示影像（陸地已遮掉）與偵測結果：綠框＝對上 AIS、灰框＝固定結構物、橘框＝無 AIS 候選、藍叉＝有 AIS 沒偵測到
 const S1_WINDOW = 20 * 60;
-const S1_COLOR = { ais: [34, 197, 94], static: [148, 163, 184], dark: [249, 115, 22] };
+const S1_COLOR = { ais: [34, 197, 94], static: [148, 163, 184], dark: [249, 115, 22], target: [249, 115, 22] }; // target：沒有 AIS 可比對的海域（臺灣），只能說是海上目標
 
 function s1Cur() {
   // 目前這一天、目前看的海域有沒有影像（「全部」時取當天有的那一景）
@@ -738,29 +750,31 @@ function s1Layers(theme, t) {
 function s1MarkLayers(theme, t) {
   if (!s1Visible(t)) return [];
   const S1 = s1Cur().d, b = S1.bbox, time = S1.time_utc.slice(11, 16);
-  const lab = `Sentinel-1A 實際影像 ${time} UTC｜SAR 偵測 ${S1.detections}：對上 AIS ${S1.det_ais}、固定結構物 ${S1.det_static}、無 AIS ${S1.det_dark}`;
+  const lab = S1.no_ais
+    ? `Sentinel-1A 真實影像 ${time} UTC｜橘框＝海上目標 ${S1.det_target}、灰框＝固定結構物 ${S1.det_static}（多為離岸風機）｜沒有公開 AIS，只偵測不比對`
+    : `Sentinel-1A 實際影像 ${time} UTC｜SAR 偵測 ${S1.detections}：對上 AIS ${S1.det_ais}、固定結構物 ${S1.det_static}、無 AIS ${S1.det_dark}`;
   return [
     new deck.ScatterplotLayer({
       id: 's1-dets', data: S1.dets, getPosition: (d) => [d.lon, d.lat], getRadius: 11, radiusUnits: 'pixels',
       filled: false, stroked: true, getLineColor: (d) => S1_COLOR[d.kind], lineWidthMinPixels: 2,
     }),
     new deck.TextLayer({
-      id: 's1-missed', data: S1.missed, getPosition: (d) => [d.lon, d.lat], getText: () => '×', getSize: 18,
+      id: 's1-missed', data: S1.missed || [], getPosition: (d) => [d.lon, d.lat], getText: () => '×', getSize: 18,
       getColor: [56, 189, 248], fontWeight: 700,
     }),
     new deck.TextLayer({
       id: 's1-label', data: [{ pos: [b[0], b[3]] }], getPosition: (d) => d.pos, getText: () => lab,
       getTextAnchor: 'start', getAlignmentBaseline: 'bottom', getPixelOffset: [0, -6], getSize: 13,
-      getColor: [250, 204, 21], fontFamily: CJK_FONT, fontWeight: 700, characterSet: 'auto',
+      getColor: isLight() ? [146, 64, 14] : [250, 204, 21], fontFamily: CJK_FONT, fontWeight: 700, characterSet: 'auto',
       background: true, getBackgroundColor: theme.labelBg, backgroundPadding: [6, 3],
-      updateTriggers: { getBackgroundColor: theme.key },
+      updateTriggers: { getColor: theme.key, getBackgroundColor: theme.key },
     }),
   ];
 }
 
 function jumpToS1() {
   const rel = s1Rel();
-  if (rel == null) { toast('這一天這個海域沒有 Sentinel-1 影像。有影像的是：南加州 6/1 13:53、丹麥 6/1 05:32、德州墨西哥灣 6/6 00:18（UTC）'); return; }
+  if (rel == null) { toast('這一天這個海域沒有 Sentinel-1 影像。有影像的是：南加州 6/1 13:53、丹麥 6/1 05:32、臺灣 6/1 10:01、德州墨西哥灣 6/6 00:18（UTC）'); return; }
   const S1 = s1Cur().d;
   if (s1Visible(state.t)) {
     // 正在看影像：關掉，回到按 S 之前的時間與視角
@@ -779,7 +793,8 @@ function jumpToS1() {
   // 放大到影像剛好填滿可視範圍（地圖本身已扣掉面板與上下列，這裡只留一點邊）
   const b = S1.bbox;
   map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: 76, bottom: 8, left: 8, right: 8 }, duration: 1200 });
-  toast(`Sentinel-1A ${S1.time_utc.slice(11, 16)} UTC 實際影像：≥100 公尺的船 ${S1.by_size['≥100 公尺'].join('／')} 被 SAR 偵測到（再按 S 關閉）`);
+  if (S1.no_ais) toast(`臺中—彰化外海 ${S1.time_utc.slice(11, 16)} UTC 真實影像：偵測到 ${S1.det_target} 個海上目標；接上 AIS 接收站就能直接比對（再按 S 關閉）`);
+  else toast(`Sentinel-1A ${S1.time_utc.slice(11, 16)} UTC 實際影像：≥100 公尺的船 ${S1.by_size['≥100 公尺'].join('／')} 被 SAR 偵測到（再按 S 關閉）`);
 }
 
 function layers() {
@@ -1311,7 +1326,7 @@ function updateFocusCard(v, full, verify) {
   const desc = vesselDesc(state.focus);
   const gap = v ? null : gapsAt(state.t).find((g) => g.m === state.focus);
   let html = `<div class="f-head"><span>${esc(vesselName(state.focus))}` +
-    (trip && trip.sim ? '<span class="badge sim">模擬注入</span>' : '') +
+    (trip && trip.sim ? `<span class="badge sim">${trip.area === 'taiwan' ? '模擬船舶' : '模擬注入'}</span>` : '') +
     '</span><button id="f-close" title="關閉（Esc）">✕</button></div>';
   html += `<div class="f-sub">${desc ? esc(desc) + ' · ' : ''}MMSI ${state.focus}</div>`;
   html += `<div class="f-sub">${v ? `航速 ${v.sog ?? '—'} 節 · 航向 ${Math.round(v.heading)}°` : gap ? '此刻沒有回報（訊號中斷中）' : '此刻沒有回報（尚未出現或已離開）'}</div>`;
@@ -1379,6 +1394,10 @@ function plainSummary(v) {
 }
 
 function renderMetrics() {
+  // 臺灣海域的船是模擬的，預測誤差沒有意義，整塊收起來改放說明
+  $('metrics-section').classList.toggle('hidden', !D.metrics);
+  $('sim-area').classList.toggle('hidden', !!D.metrics);
+  if (!D.metrics) return;
   const rows = D.metrics.rows;
   const keys = Object.keys(rows[0]).filter((k) => k !== 'FDE'); // FDE 與 30 分鐘欄相同
   const best = Math.min(...rows.map((r) => r.ADE));
@@ -1545,12 +1564,15 @@ function renderAlertList(force) {
       (riskAt(a).reasons.length ? `<div class="a-risk">風險因素：${esc(riskAt(a).reasons.join('、'))}</div>` : '') +
       (a === state.selected && sarSuggestion(a) ? `<div class="a-sar">${esc(sarText(sarSuggestion(a)))}</div>` : '') +
       (a === state.selected ? sbdHtml(a) : '') +
+      (a === state.selected && window.openEventReport ? '<button class="a-report">📄 事件報告（可列印）</button>' : '') +
       (a === state.selected ? '<div class="a-review">' + Object.entries(REVIEW_LABEL).map(([k, label], n) =>
         `<button data-r="${k}" class="${reviews[reviewKey(a)] === k ? 'on' : ''}">${n + 1} ${label}</button>`).join('') + '</div>' : '');
     const mark = reviews[reviewKey(a)];
     if (mark) li.querySelector('.a-head span').insertAdjacentHTML('beforeend', `<span class="badge review ${mark}" title="檢視：${REVIEW_LABEL[mark]}">${REVIEW_MARK[mark]}</span>`);
     li.querySelectorAll('.a-review button').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); setReview(a, b.dataset.r); }));
     li.querySelectorAll('.sbd-push').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); sbdPush(a, b); }));
+    li.querySelectorAll('.a-report').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); openEventReport(a); }));
+    li.querySelectorAll('.sbd-ship').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); showReceiver(a); }));
     li.querySelectorAll('.a-sbd').forEach((el) => (el.onclick = (e) => e.stopPropagation()));
     li.onclick = () => select(a);
     ol.appendChild(li);
@@ -1627,12 +1649,13 @@ function setPlaying(on) {
   $('play').textContent = state.playing ? '❚❚' : '▶';
 }
 
-const COLLAPSE_KEY = 'seaeye-collapsed';
+const COLLAPSE_KEY = 'seaeye-collapsed-2'; // 12/31 改成圖例預設收合，換新的鍵讓舊設定不影響
 const METRICS_KEY = 'seaeye-metrics-open';
+const START_T = 18.5 * 3600; // 一打開就停在船多、已有警示的時刻（南加州約 80 艘航行；00:00 剛開始，畫面太空）
 
 function setupCollapse() {
   // 四個框（標題列、數據面板、圖例、播放列）各自收合；收合了哪些記在瀏覽器裡，下次開啟照舊
-  const saved = new Set((storeGet(COLLAPSE_KEY) || '').split(',').filter(Boolean));
+  const saved = new Set((storeGet(COLLAPSE_KEY) ?? 'legend').split(',').filter(Boolean));
   document.querySelectorAll('.collapse-btn').forEach((b) => {
     const box = b.dataset.box;
     const apply = (on) => {
@@ -2222,7 +2245,7 @@ function tooltip({ object, layer }) {
   if (layer.id === 'vessels') {
     const m = object.trip.m, desc = vesselDesc(m);
     return { text: `${vesselName(m)}\n${desc ? desc + '\n' : ''}航速 ${object.sog ?? '—'} 節` +
-      (object.trip.sim ? '\n（模擬注入）' : '') + (object.trip.mv ? '\n點一下比較各預測方法' : '') };
+      (object.trip.sim ? (object.trip.area === 'taiwan' ? '\n（模擬船舶）' : '\n（模擬注入）') : '') + (object.trip.mv ? '\n點一下比較各預測方法' : '') };
   }
   if (layer.id === 'alert-rings')
     return { text: `${TYPE_LABEL[object.type]}${object.sim ? '（模擬情境）' : ''}\n${vesselName(object.m)}\n${describe(object)}` };
@@ -2265,6 +2288,7 @@ function bindControls() {
   $('w-tour').onclick = () => closeWelcome(true);
   $('w-explore').onclick = () => closeWelcome(false);
   $('panel-toggle').onclick = () => document.body.classList.toggle('panel-open');
+  $('receiver').onclick = (e) => { if (e.target.id === 'receiver' || e.target.id === 'receiver-close') showReceiver(null); };
   setupCollapse();
   // 預測誤差預設收合，點標題展開；選擇記在瀏覽器裡
   const openMetrics = (on) => {
@@ -2284,6 +2308,7 @@ function bindControls() {
     $('metrics-toggle').textContent = table ? '看長條圖' : '看完整表格';
   };
   window.addEventListener('keydown', (e) => {
+    if (!$('receiver').classList.contains('hidden')) { if (e.code === 'Escape') showReceiver(null); return; }
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     if (!$('welcome').classList.contains('hidden')) {
       if (e.code === 'Escape') closeWelcome(false);
@@ -2316,12 +2341,14 @@ let DAYS = null, CURRENT_DAY = null, DAY_BASE = '';
 const EXTRA_AREAS = [
   { key: 'gulf', name: '德州墨西哥灣', s1: '2023-06-06' },
   { key: 'denmark', name: '丹麥斯卡恩', s1: '2023-06-01' }, // 丹麥海事局的公開 AIS
-].flatMap((a) => ['01', '02', '03', '04', '05', '06', '07'].map((n) => {
+  // 臺灣沒有公開的逐筆 AIS：船與警示是模擬的海纜情境，Sentinel-1 影像是真的，只有 6/1（tools_taiwan_*.py）
+  { key: 'taiwan', name: '臺灣海峽（模擬船舶）', s1: '2023-06-01', days: ['01'] },
+].flatMap((a) => (a.days || ['01', '02', '03', '04', '05', '06', '07']).map((n) => {
   const day = `2023-06-${n}`;
   return { ...a, day, path: `areas/${a.key}/${n === '01' ? '' : `${day}/`}`, s1: a.s1 === day };
 }));
 const AREA_VIEW = {}; // key → { name, bounds, source }
-const AREA_SHORT = { socal: '南加州', gulf: '德州', denmark: '丹麥' };
+const AREA_SHORT = { socal: '南加州', gulf: '德州', denmark: '丹麥', taiwan: '臺灣' };
 const VESSEL_BASE = new Map(); // 第二個海域的船：單船預測檔放在那個海域的資料夾
 
 const areaStats = (d) => ({ metrics: d.metrics, multiday: d.meta.multiday, coverage90: d.meta.coverage90 });
@@ -2358,6 +2385,8 @@ function mergeArea(A, G) {
   D.gaps = [...(D.gaps || []), ...(G.gaps || []).map((g) => ({ ...g, area: A.key }))];
   D.meta.duration = Math.max(D.meta.duration, G.meta.duration);
   // 各海域的陸地分開留著，不確定扇形的海面遮罩要用（只併航跡不併陸地，扇形就會畫到岸上）
+  if (G.zones?.length) { D.zones = [...(D.zones || []), ...G.zones]; zoneCache = null; }
+  if (G.sar) D.areaSar = { ...D.areaSar, [A.key]: G.sar };
   D.areaLand = [...(D.areaLand || []), { bounds: G.meta.bounds, land: G.land, water: G.water }];
 }
 
@@ -2613,7 +2642,7 @@ async function main() {
   cardObserver.observe($('topbar'));
   cardObserver.observe($('controls'));
   addEventListener('resize', placeCards);
-  setTime(0);
+  setTime(START_T);
   const mergeAll = (list) => { for (const [A, G] of list) mergeArea(A, G); afterExtraAreas(); };
   const wait = urlNeedsExtra();
   if (wait) {

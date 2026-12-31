@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>海眼｜船端收訊</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<!-- 船端收訊畫面：receiver.html#<短訊的十六進位>。位元組在這台裝置上解碼（satcom.js 的 SBD.decode），不連其他網站。
+     內容一律用 textContent 寫進畫面，網址裡的任何文字都不會被當成 HTML。 -->
+<style>
+:root { --bg: #071521; --card: #0f2434; --line: #23435a; --text: #f1f5f9; --muted: #a3b8c8; --teal: #2dd4bf; --orange: #fb923c; --c: #f97316; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font-family: "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", system-ui, sans-serif; }
+main { max-width: 480px; min-height: 100vh; margin: 0 auto; padding: 12px 14px 18px; display: flex; flex-direction: column; gap: 10px; }
+[hidden] { display: none !important; }
+header { display: flex; justify-content: space-between; align-items: center; font-size: 14px; color: var(--muted); }
+header b { color: var(--teal); font-size: 18px; letter-spacing: 2px; margin-right: 6px; }
+#status { font-size: 13px; font-weight: 700; color: #6ee7b7; }
+#status.bad { color: #fca5a5; }
+#wait { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 14px; color: var(--muted); font-size: 15px; line-height: 1.6; }
+#wait strong { font-size: 21px; color: var(--text); }
+.dish { width: 96px; height: 96px; border-radius: 50%; border: 2px solid var(--teal); position: relative; }
+.dish::before, .dish::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--teal); animation: ping 2.4s ease-out infinite; }
+.dish::after { animation-delay: 1.2s; }
+@keyframes ping { from { transform: scale(.35); opacity: 1; } to { transform: scale(1.5); opacity: 0; } }
+#wait.bad .dish { border-color: #f87171; } #wait.bad .dish::before, #wait.bad .dish::after { display: none; }
+#msg { display: flex; flex-direction: column; gap: 10px; }
+#msg.in > * { animation: rise .45s ease-out backwards; }
+#msg.in > :nth-child(2) { animation-delay: .12s; } #msg.in > :nth-child(3) { animation-delay: .24s; } #msg.in > :nth-child(n+4) { animation-delay: .36s; }
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
+.head { border-left: 6px solid var(--c); background: var(--card); border-radius: 8px; padding: 9px 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.head h1 { font-size: 22px; margin: 0 0 4px; }
+.tag { display: inline-block; font-size: 12.5px; font-weight: 700; border-radius: 4px; padding: 2px 7px; margin-right: 5px; background: #334155; }
+.tag.high { background: #dc2626; } .tag.sim { background: #fbbf24; color: #1f2937; }
+.risk { text-align: center; font-size: 12px; color: var(--muted); flex: none; }
+.risk b { display: block; font-size: 30px; line-height: 1; color: var(--text); }
+nav { display: flex; justify-content: space-between; align-items: center; font-size: 14px; }
+button { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 14px; min-height: 36px; cursor: pointer; }
+#radar { width: 100%; max-height: 300px; display: block; background: #0a1d2c; border: 1px solid var(--line); border-radius: 10px; }
+#radar text { font-family: inherit; }
+.cap { font-size: 12px; color: var(--muted); text-align: center; line-height: 1.45; margin-top: -4px; }
+.sar { background: rgba(251, 146, 60, .14); border: 1px solid var(--orange); border-radius: 8px; padding: 8px 12px; font-size: 14px; line-height: 1.5; }
+.sar b { color: var(--orange); }
+dl { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+dl div { background: var(--card); border-radius: 8px; padding: 6px 10px; min-width: 0; }
+dt { font-size: 12px; color: var(--muted); } dd { margin: 1px 0 0; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+details { background: var(--card); border-radius: 8px; padding: 8px 12px; font-size: 13px; }
+summary { cursor: pointer; font-size: 14px; }
+#hex { font: 13px/1.9 Consolas, monospace; margin: 8px 0; word-spacing: 1px; }
+#hex span { padding: 2px 3px; border-radius: 3px; color: #071521; margin-right: 3px; white-space: normal; }
+#key { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; color: var(--muted); }
+#key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; }
+footer { font-size: 12px; color: var(--muted); text-align: center; line-height: 1.5; margin-top: auto; }
+</style>
+</head>
+<body>
+<main>
+  <header><span><b>海眼</b>船端收訊</span><span id="status" role="status"></span></header>
+  <section id="wait"><div class="dish"></div><strong id="wait-title"></strong><span id="wait-text"></span></section>
+  <section id="msg" hidden>
+    <div class="head"><div><h1 id="type"></h1><span id="tags"></span></div><div class="risk"><b id="risk"></b>風險分數</div></div>
+    <nav id="nav"><button id="prev">上一則</button><span id="count"></span><button id="next">下一則</button></nav>
+    <svg id="radar" viewBox="0 0 360 290" role="img" aria-label="以目標為中心的示意圖"></svg>
+    <div class="cap">北方朝上，目標在中央。整張圖只用短訊裡的數字畫出來，不需要下載地圖。</div>
+    <div class="sar" id="sar"></div>
+    <dl id="facts"></dl>
+    <details><summary id="raw"></summary><div id="hex"></div><div id="key"></div></details>
+  </section>
+  <footer>展示以手機網路代替衛星下傳，未經過真的衛星。<br>警示供值班人員查證，不代表違法。</footer>
+</main>
+<script src="satcom.js?v=d775c8668b"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const TYPE = { deviation: ['偏航', '#f97316'], ais_gap: ['疑似關閉 AIS', '#ef4444'], loiter: ['異常滯留', '#a855f7'] };
+const CLS = { fishing: '漁船', cargo: '貨輪', tanker: '油輪', passenger: '客船', tug: '拖船', pilot: '引水船', rescue: '救援船',
+  government: '公務／執法船', service: '作業船', pleasure: '遊艇／帆船', other: '其他船型', unknown: '未知船型' };
+const SAT = { sentinel1: 'Sentinel-1', iceye: 'ICEYE', capella: 'Capella' };
+// 每則警示的欄位：[位元組數, 名稱, 顏色]
+const FIELDS = [[1, '類型與旗標', '#fca5a5'], [4, 'MMSI', '#fcd34d'], [4, '時刻', '#bef264'], [6, '位置', '#5eead4'], [1, '風險', '#fda4af'],
+  [1, '船型', '#c4b5fd'], [2, '航速、航向', '#7dd3fc'], [11, 'SAR 建議', '#fdba74']];
+const FRAME = ['標頭', '#cbd5e1'], CRC = ['CRC 檢查碼', '#f0abfc'];
+let bytes = [], list = [], cur = 0, timer = 0;
+
+function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+function svg(tag, attrs, text) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  $('radar').appendChild(e);
+}
+const ll = (a, n) => `${Math.abs(a.lat).toFixed(n)}°${a.lat >= 0 ? 'N' : 'S'} ${Math.abs(a.lon).toFixed(n)}°${a.lon >= 0 ? 'E' : 'W'}`;
+const at = (t, h) => new Date((t + h * 3600) * 1000).toISOString().slice(5, 16).replace('-', '/').replace('T', ' ');
+const km = (m) => (m / 1000).toFixed(m < 10000 ? 1 : 0);
+
+function drawRadar(a) {
+  $('radar').replaceChildren();
+  const cx = 180, cy = 145, R = 122, s = a.sar;
+  const dx = s ? (s.lon - a.lon) * 111320 * Math.cos(a.lat * Math.PI / 180) : 0, dy = s ? (s.lat - a.lat) * 110540 : 0;
+  const need = s ? Math.hypot(dx, dy) + s.r_m : Math.max(5000, (a.sog || 0) * 1852); // 沒有 SAR 時畫到 1 小時航程
+  const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find((v) => v * 3000 >= need) || 2000, k = R / (step * 3000);
+  svg('path', { d: `M${cx - R - 8} ${cy}H${cx + R + 8}M${cx} ${cy - R - 4}V${cy + R + 4}`, stroke: '#23435a' });
+  for (let i = 1; i <= 3; i++) {
+    svg('circle', { cx, cy, r: R * i / 3, fill: 'none', stroke: '#2f5870', 'stroke-dasharray': i < 3 ? '3 4' : '' });
+    svg('text', { x: cx + 4, y: cy + R * i / 3 - 4, fill: '#a3b8c8', 'font-size': 11 }, `${step * i} 公里`);
+  }
+  svg('text', { x: cx, y: 16, fill: '#f1f5f9', 'font-size': 14, 'font-weight': 700, 'text-anchor': 'middle' }, '北');
+  if (s) {
+    const x = cx + dx * k, y = cy - dy * k;
+    svg('circle', { cx: x, cy: y, r: Math.max(3, s.r_m * k), fill: '#fb923c', 'fill-opacity': .22, stroke: '#fb923c', 'stroke-width': 2 });
+    svg('text', { x: 8, y: 282, fill: '#fb923c', 'font-size': 12.5, 'font-weight': 700 }, '橘圓：建議 SAR 取像範圍');
+  }
+  const c = TYPE[a.type][1];
+  if (a.sog) { // 箭頭只表示方向，長度固定
+    const r = a.cog * Math.PI / 180, x = cx + 48 * Math.sin(r), y = cy - 48 * Math.cos(r);
+    svg('line', { x1: cx, y1: cy, x2: x, y2: y, stroke: '#f8fafc', 'stroke-width': 3 });
+    svg('path', { d: 'M0 -10L6 4L-6 4Z', fill: '#f8fafc', transform: `translate(${x} ${y}) rotate(${a.cog})` });
+    svg('text', { x: 352, y: 282, fill: '#f8fafc', 'font-size': 12.5, 'text-anchor': 'end' }, '白箭頭：航向');
+  }
+  svg('circle', { cx, cy, r: 7, fill: c, stroke: '#fff', 'stroke-width': 2 });
+}
+
+function drawBytes() {
+  const parts = [[4, ...FRAME]];
+  for (const a of list) parts.push(...(a.sar ? FIELDS : FIELDS.slice(0, -1)));
+  parts.push([2, ...CRC]);
+  $('hex').replaceChildren(); $('key').replaceChildren();
+  let p = 0; const seen = new Set();
+  for (const [n, name, color] of parts) {
+    const e = el('span', SBD.hex(bytes.slice(p, p + n)));
+    e.style.background = color; e.title = name; $('hex').append(e, ' ');
+    p += n;
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const k = el('span'), i = el('i'); i.style.background = color; k.append(i, `${name} ${n}`); $('key').append(k);
+  }
+  $('raw').textContent = `看原始的 ${bytes.length} 個位元組`;
+}
+
+function show(i) {
+  cur = (i + list.length) % list.length;
+  const a = list[cur], [name, color] = TYPE[a.type];
+  $('msg').style.setProperty('--c', color);
+  $('type').textContent = name;
+  $('risk').textContent = a.risk;
+  $('tags').replaceChildren(el('span', a.high ? '高優先' : '一般', a.high ? 'tag high' : 'tag'));
+  if (a.simulated) $('tags').append(el('span', '模擬情境', 'tag sim'));
+  if (a.receiver_outage) $('tags').append(el('span', '可能是接收站斷訊', 'tag'));
+  $('nav').hidden = list.length < 2;
+  $('count').textContent = `第 ${cur + 1} 則，共 ${list.length} 則`;
+  drawRadar(a);
+  const s = a.sar;
+  $('sar').hidden = !s;
+  if (s) {
+    const t = a.t + s.wait_min * 60;
+    $('sar').replaceChildren(el('b', '建議衛星取像：'), `${SAT[s.sat] || 'SAR 衛星'} 約 ${at(t, 0)} UTC（臺灣 ${at(t, 8).slice(6)}）過頂，拍 ${ll(s, 2)}、半徑 ${km(s.r_m)} 公里。`);
+  }
+  const facts = [['MMSI', a.mmsi], ['船型', CLS[a.cls]], ['位置', ll(a, 3)],
+    ['航速、航向', a.sog == null ? '未提供' : `${a.sog.toFixed(1)} 節・${Math.round(a.cog) % 360}°`],
+    ['判定時刻（UTC）', at(a.t, 0)], ['臺灣時間', at(a.t, 8)]];
+  $('facts').replaceChildren(...facts.map(([k, v]) => { const d = el('div'); d.append(el('dt', k), el('dd', v)); return d; }));
+}
+
+function wait(title, text, bad) {
+  $('msg').hidden = true; $('wait').hidden = false;
+  $('wait').classList.toggle('bad', !!bad);
+  $('wait-title').textContent = title; $('wait-text').textContent = text;
+}
+
+function receive(first) {
+  clearTimeout(timer);
+  const status = (t, bad) => { $('status').textContent = t; $('status').classList.toggle('bad', !!bad); };
+  const hex = location.hash.slice(1).replace(/%20|\s/g, '');
+  if (!hex) { status(''); wait('等待收訊', '收到衛星短訊後，會在這台裝置上解碼並顯示。'); return; }
+  if (!/^([0-9a-f]{2})+$/i.test(hex) || hex.length > SBD.MT_MAX * 2) { status('無法解碼', true); wait('這不是有效的短訊', '內容格式不正確，請重新傳送。', true); return; }
+  bytes = hex.match(/../g).map((h) => parseInt(h, 16));
+  try { list = SBD.decode(bytes); if (!list.length) throw new Error('短訊裡沒有警示'); }
+  catch (e) { status(`收到 ${bytes.length} 位元組，未通過`, true); wait('短訊沒有通過檢查', `${e.message}。為避免誤判，不顯示內容。`, true); return; }
+  const done = () => {
+    status(`收到 ${bytes.length} 位元組・CRC 通過`);
+    $('wait').hidden = true; $('msg').hidden = false;
+    show(0); drawBytes();
+    $('msg').classList.remove('in'); void $('msg').offsetWidth; $('msg').classList.add('in');
+    scrollTo(0, 0);
+  };
+  status('接收中…');
+  wait('接收中…', `${bytes.length} 位元組`);
+  timer = setTimeout(done, first ? 700 : 1000);
+}
+$('prev').onclick = () => show(cur - 1);
+$('next').onclick = () => show(cur + 1);
+addEventListener('hashchange', () => receive(false));
+receive(true);
+</script>
+</body>
+</html>

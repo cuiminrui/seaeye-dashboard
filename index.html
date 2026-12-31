@@ -16,7 +16,8 @@
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="style.css?v=b69cf9f937">
+  <link rel="stylesheet" href="style.css?v=9a1aa906bc">
+  <link rel="stylesheet" href="report.css?v=55ac7323a3">
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script src="https://unpkg.com/deck.gl@9.0.38/dist.min.js"></script>
 </head>
@@ -38,6 +39,7 @@
         <button data-area="socal" title="飛到南加州外海">南加州</button>
         <button data-area="gulf" title="飛到德州墨西哥灣（休士頓／加爾維斯敦外海）">墨西哥灣</button>
         <button data-area="denmark" title="飛到丹麥斯卡恩（卡特加特海峽北部）">丹麥</button>
+        <button data-area="taiwan" title="臺灣海峽：真實 Sentinel-1 影像與模擬海纜情境（只有 6/1）">臺灣</button>
         <button data-area="both" title="同時看所有海域">全部</button>
       </div>
       <button id="help" class="icon-btn" title="使用說明">？</button>
@@ -63,6 +65,10 @@
       <div id="metric-bars"></div>
       <table id="metrics"></table>
       <div class="note" id="metrics-note"></div>
+    </section>
+
+    <section id="sim-area" class="hidden">
+      <div class="plain"><b>臺灣海域｜模擬情境</b><br>臺灣沒有公開的逐筆 AIS，所以船與警示是模擬的，保護區也是假設範圍；警示由同一套程式算出。<br><b>按 S</b> 看 6/1 臺中—彰化外海的真實 Sentinel-1 影像。</div>
     </section>
 
     <section class="alerts">
@@ -130,6 +136,7 @@
   <div id="caption" class="glass hidden"></div>
   <div id="hint">G 自動導覽 · R 救援示範 · 空白鍵 播放／暫停 · ← → 切換警示 · 點船比較預測、Esc 取消 · H 隱藏介面 · V 錄影模式 · S Sentinel-1 實際影像</div>
   <div id="toast" class="glass hidden"></div>
+  <div id="receiver" class="hidden" role="dialog" aria-label="船端收訊畫面"><div class="phone"><iframe id="receiver-frame" title="船端收訊畫面"></iframe></div><button id="receiver-close">關閉（Esc）</button></div>
 
   <div id="welcome" class="hidden" role="dialog" aria-modal="true" aria-labelledby="w-title">
     <div class="w-card glass">
@@ -193,7 +200,8 @@
     <div class="lbar"><i id="loading-bar"></i></div>
   </div>
 
-  <script src="satcom.js?v=cd43cbecc6"></script>
-  <script src="app.js?v=28672d80b9"></script>
+  <script src="satcom.js?v=d775c8668b"></script>
+  <script src="app.js?v=ed27310bbe"></script>
+  <script src="report.js?v=c0adb707fc"></script>
 </body>
 </html>
