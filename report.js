@@ -69,7 +69,7 @@
   function timeline(a, s) {
     const rows = [[a.ts, { deviation: '開始偏離預測', ais_gap: '最後一次收到 AIS 回報', loiter: '開始低速停留' }[a.type]],
       [a.td, '系統判定並發出警示']];
-    if (s) rows.push([s.t, `下一次 SAR 可取像：${s.label}（預定）`]);
+    if (s) rows.push([s.t, `建議 SAR 取像：${s.label}（示範軌道）`]);
     return `<table class="er-line">${rows.map(([t, x]) => `<tr><td>${clock(t)}</td><td>${esc(x)}</td></tr>`).join('')}</table>`;
   }
 
@@ -172,7 +172,7 @@ ${bytes ? `<section class="er-box"><h2>衛星短訊（Iridium SBD 格式，${byt
 <section class="er-sign"><div><div class="er-k">人工覆核</div>${Object.entries({ yes: '值得關注', no: '誤報', unsure: '不確定' }).map(([k, x]) => `<span>${mark === k ? '☑' : '☐'} ${x}</span>`).join('')}</div>
   <div class="er-ln">覆核人員</div><div class="er-ln">日期時間</div></section>
 <footer class="er-foot"><span class="er-note">本報告供值班人員參考，不代表該船違法。</span>資料來源：${esc(src)}。
-  限制：AIS 由船舶自行發送，可能缺漏或有誤；預測範圍是 90% 估計，風險分數是可調整的經驗值；SAR 時刻依軌道推算，實際取像須由衛星業者排程；短訊未經真實衛星送出。
+  限制：AIS 由船舶自行發送，可能缺漏或有誤；預測範圍是 90% 估計，風險分數是可調整的經驗值；SAR 過頂時刻為示範（以 2026 年 10 月的真實軌道套用到資料日，實際使用時換成當天軌道），取像須由衛星業者排程；短訊未經真實衛星送出。
   海岸線：© OpenStreetMap contributors、Natural Earth。產生時間：${new Date().toLocaleString('zh-TW', { hour12: false })}（電腦時間）。</footer>`;
     return { el, no, s };
   }
@@ -227,13 +227,14 @@ ${bytes ? `<section class="er-box"><h2>衛星短訊（Iridium SBD 格式，${byt
     print.onclick = () => window.print();
     save.onclick = () => download(r).catch(() => alert('下載失敗，請改用「列印／存成 PDF」'));
     shut.onclick = close;
-    print.focus();
+    shut.focus(); // 焦點放在關閉：展示時多按一次 Enter 只會關掉報告，不會跳出列印視窗
   };
 
   // 報告開著時，按鍵不要傳到主程式與 demo.js（載入時就先註冊，才會排在它們前面）
   window.addEventListener('keydown', (e) => {
     if (!root) return;
+    if (window.demoKeys?.has(e.code.replace('Numpad', 'Digit')) && !e.ctrlKey && !e.altKey && !e.metaKey) { close(); return; } // 展示快捷鍵：關掉報告，交給 demo.js
     e.stopImmediatePropagation();
-    if (e.code === 'Escape') { e.preventDefault(); close(); }
+    if (e.code === 'Escape' || (window.demoKeys && /^(Numpad)?Enter$/.test(e.code))) { e.preventDefault(); close(); }
   }, true);
 })();

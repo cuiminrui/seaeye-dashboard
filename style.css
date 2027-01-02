@@ -460,3 +460,15 @@ body.recording.rec-panel #panel { display: block; }
 }
 
 @media (max-width: 700px) { .search-wrap { flex: 1 1 100%; } } /* 多了「臺灣」按鈕後，手機上的搜尋框自己一行 */
+/* 筆電（1920 放大到 125% 約 1536 寬）：收起副標題，標題列才不會折成三行 */
+@media (min-width: 1100px) and (max-width: 1799px) {
+  .sub { display: none; }
+  .brand { flex: 0 0 auto; }
+  .top-actions { flex: 1 1 auto; justify-content: flex-end; }
+}
+@media (min-width: 1400px) and (max-width: 1799px) {
+  #topbar { flex-wrap: nowrap; }
+  .top-actions { order: 0; width: auto; flex-wrap: nowrap; }
+  .search-wrap { flex: 0 1 190px; min-width: 120px; }
+  #search { width: 100%; box-sizing: border-box; }
+}

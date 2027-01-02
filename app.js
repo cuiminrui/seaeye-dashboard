@@ -442,7 +442,7 @@ function sarSuggestion(a) {
 function sarText(s) {
   const km = (m) => (m / 1000).toFixed(m < 10000 ? 1 : 0);
   return `建議 SAR 取像：${s.label} ${clock(s.t)} 過頂（警示後 ${Math.round(s.wait)} 分鐘），拍橘色圓內` +
-    `（半徑 ${km(s.r)} 公里；只知道最後位置、往任何方向算的話要 ${km(s.r0)} 公里）。拍到船卻沒有 AIS，就是暗船`;
+    `（半徑 ${km(s.r)} 公里；只知道最後位置、往任何方向算的話要 ${km(s.r0)} 公里）。拍到船卻沒有 AIS，可能是沒開 AIS 的船，仍需查證。過頂時刻為示範：2026 年 10 月的軌道套用到資料日`;
 }
 
 function sarLayers(theme) {
@@ -478,11 +478,13 @@ function sbdRecord(a) {
   const trip = D.trips.find((d) => d.m === a.m && d.t[0] <= a.ts && a.ts <= d.t[d.t.length - 1]);
   const at = trip && positionAt(trip, a.ts);
   const s = a.type === 'ais_gap' ? sarSuggestion(a) : null;
+  // 短訊只帶「幾分鐘後」：用整分鐘相減，船端還原的過頂時刻才會和卡片同一分鐘
+  const minute = (t) => Math.floor((t0ms / 1000 + t) / 60);
   return {
     type: a.type, mmsi: a.m, t: Math.round(t0ms / 1000) + a.td, lat: a.lat, lon: a.lon, high: sevAt(a) === 'high',
     risk: riskAt(a).risk ?? 0, cls: vinfo(a.m).key || 'unknown', sog: at ? at.sog ?? null : null, cog: at ? at.heading : null,
     simulated: !!a.sim, receiver_outage: !!a.d?.receiver_outage,
-    sar: s ? { lat: s.center[1], lon: s.center[0], r_m: s.r, wait_min: s.wait, sat: s.key } : undefined,
+    sar: s ? { lat: s.center[1], lon: s.center[0], r_m: s.r, wait_min: minute(s.t) - minute(a.td), sat: s.key } : undefined,
   };
 }
 
@@ -611,6 +613,7 @@ function gapText(g, t) {
   const back = g.te != null && t >= g.te ? `，${clock(g.te)} 恢復` : '';
   if (g.k === 'outage')
     return `訊號中斷 ${min} 分鐘：前後 3 分鐘內另有 ${g.n} 艘船一起失聯，研判是岸基接收站斷訊，不是船關閉 AIS${back}`;
+  if (g.k === 'alert' && min < 60) return `訊號中斷 ${min} 分鐘：附近其他船照常回報，滿 60 分鐘會發出警示`;
   if (g.k === 'alert') return `訊號中斷 ${min} 分鐘：滿 60 分鐘已發出「疑似關閉 AIS」警示${back}`;
   if (g.k === 'edge') return `訊號中斷 ${min} 分鐘：最後位置靠近資料範圍邊緣，多半是駛出範圍`;
   if (g.k === 'short') return `訊號中斷 ${min} 分鐘（未滿 60 分鐘，不發警示）${back}`;
@@ -2100,7 +2103,7 @@ function recScenes() {
       caption: () => {
         const s = gapHeld && sarSuggestion(gap);
         return s ? `【模擬情境】船一直沒有回報：系統依它失聯前的航速、航向，建議下一顆 SAR 雷達衛星（${s.label}，${clock(s.t)} 過頂）` +
-          `拍橘色圓內（半徑 ${(s.r / 1000).toFixed(0)} 公里，只有往任何方向算的 ${Math.round((s.r / s.r0) ** 2 * 100)}% 面積）——拍到船卻沒有 AIS，就是暗船`
+          `拍橘色圓內（半徑 ${(s.r / 1000).toFixed(0)} 公里，只有往任何方向算的 ${Math.round((s.r / s.r0) ** 2 * 100)}% 面積）——拍到船卻沒有 AIS，可能是沒開 AIS 的船，仍需查證`
           : `【模擬情境】${tourCaptionText(gap)}`;
       } },
     outage.length && { dur: 26, enter() { stopSelected(); speed(60); setPlaying(false); setTime(tOut);
